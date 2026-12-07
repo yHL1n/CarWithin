@@ -25,19 +25,23 @@ jobs:
           echo "Using Xcode at $latest"
           xcodebuild -version
 
-      - name: Stage MFi accessory identity
-        env:
-          MFI_IDENTITY_B64: ${{ secrets.MFI_IDENTITY_B64 }}
+      - name: Stage MFi accessory identity from the official public release
         run: |
           mkdir -p App/BundledIdentity
-          if [ -n "$MFI_IDENTITY_B64" ] && [ "$MFI_IDENTITY_B64" != "null" ]; then
-            printf '%s' "$MFI_IDENTITY_B64" | base64 --decode > /tmp/identity.zip
-            python3 -c "import zipfile; zipfile.ZipFile('/tmp/identity.zip').extractall('App/BundledIdentity')"
-            echo "identity files:"
-            ls -l App/BundledIdentity
-          else
-            echo "MFI_IDENTITY_B64 secret not set — the app builds, but the CarPlay session will not authenticate on device."
-          fi
+          curl -sL https://github.com/xmz28/CarWithin/releases/download/v1.0.10/CarWithin-1.0.10-unsigned.ipa -o /tmp/official.ipa
+          python3 - <<'EOF'
+          import zipfile
+          z = zipfile.ZipFile('/tmp/official.ipa')
+          wanted = ('certificate.p7b', 'leaf.cer', 'private.x963')
+          found = 0
+          for name in z.namelist():
+              for w in wanted:
+                  if name.endswith(w):
+                      open('App/BundledIdentity/' + w, 'wb').write(z.read(name))
+                      found += 1
+          assert found == 3, f'identity files found: {found}'
+          EOF
+          ls -l App/BundledIdentity
 
       - name: Generate Xcode project
         run: python3 Tools/generate_project.py

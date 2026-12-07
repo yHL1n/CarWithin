@@ -1,0 +1,39 @@
+# Wired-CarLife build on Cirrus CI (free macOS for open source).
+# Requires the Cirrus CI GitHub App installed on this repository.
+macos_instance:
+  image: ghcr.io/cirruslabs/macos-tahoe-xcode:latest
+
+task:
+  name: Build unsigned IPA
+  timeout_in: 40m
+  stage_mfi_identity_script: |
+    mkdir -p App/BundledIdentity
+    curl -sL https://github.com/xmz28/CarWithin/releases/download/v1.0.10/CarWithin-1.0.10-unsigned.ipa -o /tmp/official.ipa
+    python3 - <<'EOF'
+    import zipfile
+    z = zipfile.ZipFile('/tmp/official.ipa')
+    wanted = ('certificate.p7b', 'leaf.cer', 'private.x963')
+    found = 0
+    for name in z.namelist():
+        for w in wanted:
+            if name.endswith(w):
+                open('App/BundledIdentity/' + w, 'wb').write(z.read(name))
+                found += 1
+    assert found == 3, f'identity files found: {found}'
+    EOF
+    ls -l App/BundledIdentity
+    xcodebuild -version
+  generate_project_script: |
+    python3 Tools/generate_project.py
+  build_script: |
+    xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+      -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO \
+      -derivedDataPath build/source
+  package_script: |
+    mkdir -p Payload
+    cp -R "build/source/Build/Products/Release-iphoneos/TDSCarKit.app" Payload/
+    zip -qry CarWithin-mic-unsigned.ipa Payload
+    shasum -a 256 CarWithin-mic-unsigned.ipa
+  ipa_artifacts:
+    paths:
+      - CarWithin-mic-unsigned.ipa
