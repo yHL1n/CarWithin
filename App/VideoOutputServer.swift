@@ -50,6 +50,9 @@ final class VideoOutputServer {
         var webCodecs = false
         var wantsAudio = false
         var usesAudioClock = false
+        /// Receiver-mic frame budget (1 s window) so a misbehaving page cannot flood the uplink.
+        var micWindowStart = UInt64(0)
+        var micWindowCount = 0
         let secure: Bool
         init(connection: NWConnection, secure: Bool) {
             self.connection = connection; self.secure = secure
@@ -105,6 +108,12 @@ final class VideoOutputServer {
     var onKeyframeRequest: ((String) -> Void)?
     /// The primary page's screen changed or the primary page disconnected.
     var onDisplay: ((BrowserDisplay?, UUID?) -> Void)?
+    /// One PCM16 little-endian mono 16 kHz microphone chunk from the receiver page.
+    /// Called on the server queue; only accepted while receiver mic mode is enabled.
+    var onReceiverMic: ((Data) -> Void)?
+    /// When enabled, the hello message offers the page to upload its microphone and
+    /// binary mic frames are accepted from the primary viewer.
+    private var receiverMic = false
     /// A page keeps hitching (skips, stalls) despite its performance mode. Called on the server queue.
     var onStruggling: ((String, String) -> Void)?
     private var performance: BrowserPerformance = .auto
@@ -122,9 +131,10 @@ final class VideoOutputServer {
 
     func start(port: UInt16, securePort: UInt16? = nil, width: Int, height: Int, fps: Int,
                performance: BrowserPerformance = .auto, showTouches: Bool = false, preferredViewer: UUID? = nil,
-               browserAudio: Bool = false, airPlayStreamID: UUID? = nil, airPlayAddress: String? = nil) {
+               browserAudio: Bool = false, receiverMic: Bool = false,
+               airPlayStreamID: UUID? = nil, airPlayAddress: String? = nil) {
         queue.async { [weak self] in
-            self?.performance = performance; self?.showTouches = showTouches
+            self?.performance = performance; self?.showTouches = showTouches; self?.receiverMic = receiverMic
             self?.startOnQueue(port: port, securePort: securePort, width: width, height: height, fps: fps,
                                preferredViewer: preferredViewer, browserAudio: browserAudio, airPlayStreamID: airPlayStreamID,
                                airPlayAddress: airPlayAddress)
@@ -393,7 +403,7 @@ final class VideoOutputServer {
         // Tells an HTTP page where the low-latency HTTPS page is, and lets an outdated page reload.
         sendJSON(["type": "hello", "page": BrowserReceiverPage.version, "securePort": Int(securePort ?? 0),
                   "controls": CarPlayControl.allCases.map(\.rawValue),
-                  "perf": performance.rawValue, "showTouches": showTouches, "audio": browserAudio], to: client)
+                  "perf": performance.rawValue, "showTouches": showTouches, "audio": browserAudio, "mic": receiverMic], to: client)
         report(CWL("{1} 已连接浏览器{2}（共 {3} 台）", [String(describing: client.peer), String(describing: client.secure ? "（HTTPS）" : ""), String(describing: viewerCount)]))
     }
 
@@ -405,6 +415,7 @@ final class VideoOutputServer {
             while let frame = try takeWebSocketFrame(from: &client.buffer) {
                 switch frame.opcode {
                 case 1: try handleText(String(decoding: frame.payload, as: UTF8.self), client: client)
+                case 2: handleBinary(frame.payload, client: client)
                 case 8: close(client, reason: nil); return
                 case 9: sendWebSocket(frame.payload, opcode: 10, to: client)
                 case 10: break
@@ -412,6 +423,21 @@ final class VideoOutputServer {
                 }
             }
         } catch { close(client, reason: CWL("{1} 协议错误：{2}", [String(describing: client.peer), String(describing: error.localizedDescription)])) }
+    }
+
+    // MARK: Binary input
+
+    /// Binary page→CarWithin frames. Currently only the optional receiver microphone:
+    /// 1 byte 0x10, then PCM16 little-endian mono samples at 16 kHz (the page sends ~20 ms chunks).
+    private func handleBinary(_ payload: Data, client: Client) {
+        guard receiverMic, payload.count > 1, payload[payload.startIndex] == BrowserMicPacket.pcm.rawValue else { return }
+        // One microphone: the primary viewer wins; before any display report, the first ready page does.
+        guard client.id == primaryBrowser || (primaryBrowser == nil && client.browserReady) else { return }
+        let now = Self.nowUs() / 1_000_000
+        if now - client.micWindowStart >= 1 { client.micWindowStart = now; client.micWindowCount = 0 }
+        client.micWindowCount += 1
+        guard client.micWindowCount <= 140, payload.count <= 4096 else { return }
+        onReceiverMic?(Data(payload.dropFirst()))
     }
 
     private func handleText(_ text: String, client: Client) throws {
@@ -591,6 +617,8 @@ final class VideoOutputServer {
     /// WebCodecs viewers get the same first byte, then 8 bytes big-endian arrival time (µs),
     /// then the length-prefixed (AVCC/HVCC) sample.
     private enum BrowserPacket: UInt8 { case delta = 0, keyframe = 1, initialization = 2, audio = 3, timedDelta = 4, timedKeyframe = 5 }
+    /// Page→CarWithin binary frames (first byte of an opcode-2 WebSocket message).
+    private enum BrowserMicPacket: UInt8 { case pcm = 0x10 }
 
     private static func appendTimestamp(_ timestamp: UInt64, to data: inout Data) {
         withUnsafeBytes(of: timestamp.bigEndian) { data.append(contentsOf: $0) }

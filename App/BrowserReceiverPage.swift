@@ -21,7 +21,7 @@ import Foundation
 enum BrowserReceiverPage {
     /// Sent with hello/format. An open page from an older app build reloads itself,
     /// because its in-page reconnect would otherwise keep running the old script.
-    static var version: String { "1.0.3-" + (CarWithinLanguage.isEnglish ? "en" : "zh") }
+    static var version: String { "1.0.4-" + (CarWithinLanguage.isEnglish ? "en" : "zh") }
     static var html: Data {
         if CarWithinLanguage.isEnglish,
            let url = Bundle.main.url(forResource: "Receiver.en", withExtension: "html"),
@@ -272,6 +272,67 @@ function audioStats(){
 }
 setInterval(drainAudio,20);
 
+// ---------- 车机麦克风上行（可选） ----------
+let micOffered=false,micStream=null,micCtx=null,micNode=null,micStarting=false,micFloat=[];
+function enableMic(){
+ if(!micOffered||micStarting||micStream)return;
+ if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+  report('info','车机麦克风需要 HTTPS 接收页（安全上下文），当前页面无法采集麦克风');return}
+ micStarting=true;
+ navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1},echoCancellation:true,noiseSuppression:true,autoGainControl:true,sampleRate:{ideal:16000}}}).then(stream=>{
+  micStream=stream;
+  const Ctx=window.AudioContext||window.webkitAudioContext;
+  let ctx;
+  try{ctx=new Ctx({sampleRate:16000})}catch(e){micReport('error','浏览器无法按 16 kHz 采集：'+e.message);micStarting=false;return}
+  if(Math.abs(ctx.sampleRate-16000)>1){micReport('error','浏览器实际采样率 '+ctx.sampleRate+' Hz，车机麦克风不可用');micStarting=false;return}
+  micCtx=ctx;
+  const src=ctx.createMediaStreamSource(stream);
+  const useSP=()=>{
+   const node=ctx.createScriptProcessor(640,1,1);
+   node.onaudioprocess=e=>micChunk(e.inputBuffer.getChannelData(0));
+   const mute=ctx.createGain();mute.gain.value=0;
+   src.connect(node);node.connect(mute);mute.connect(ctx.destination);
+   micNode={stop:()=>{try{node.onaudioprocess=null;node.disconnect();mute.disconnect()}catch(_){}}};
+   micStarted('ScriptProcessor');
+  };
+  if(ctx.audioWorklet&&typeof AudioWorkletNode==='function'){
+   const code='class C extends AudioWorkletProcessor{process(inputs){const ch=inputs[0][0];if(ch&&ch.length)this.port.postMessage(ch.slice(0));return true}}registerProcessor("cw-mic",C)';
+   ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'text/javascript'}))).then(()=>{
+    if(!micStream)return;
+    const node=new AudioWorkletNode(ctx,'cw-mic');
+    node.port.onmessage=e=>micChunk(e.data);
+    src.connect(node);
+    micNode={stop:()=>{try{node.port.onmessage=null;node.disconnect()}catch(_){}}};
+    micStarted('AudioWorklet');
+   }).catch(()=>{if(micStream)useSP()});
+  }else useSP();
+ }).catch(e=>{micReport('error','无法获取车机麦克风：'+e.message);micStream=null;micStarting=false});
+}
+function micReport(type,text){report(type,text)}
+function micStarted(kind){micStarting=false;report('info','车机麦克风已开启（16 kHz 单声道，'+kind+'）')}
+function micChunk(f){
+ if(!ws||ws.readyState!==1||document.hidden)return;
+ for(let i=0;i<f.length;i++)micFloat.push(f[i]);
+ while(micFloat.length>=320){
+  const packet=new Uint8Array(641);
+  packet[0]=0x10;
+  let o=1;
+  for(let i=0;i<320;i++){
+   let v=micFloat[i];v=v>1?1:v<-1?-1:v;
+   const s=Math.round(v<0?v*32768:v*32767);
+   packet[o++]=s&255;packet[o++]=(s>>8)&255;
+  }
+  micFloat=micFloat.slice(320);
+  ws.send(packet);
+ }
+}
+function stopMic(){
+ if(micNode){micNode.stop();micNode=null}
+ if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}
+ if(micCtx){try{micCtx.close()}catch(_){}micCtx=null}
+ micFloat=[];micStarting=false;
+}
+
 // ---------- connection ----------
 let socketOpenedAt=0,lastSocketMessageAt=0,readyAt=0;
 function teardown(){
@@ -279,7 +340,7 @@ function teardown(){
  readyAt=0;
  if(ws){ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close()}catch(e){}ws=null}
  fmt=null;shown=false;receiverReady=false;clockOffset=null;bestRtt=Infinity;
- audioOffered=false;clearAudio();audioStateChanged();
+ audioOffered=false;clearAudio();audioStateChanged();stopMic();
  teardownMSE();teardownWC();
 }
 function restart(reason,notify=true){
@@ -326,6 +387,7 @@ function onText(m){
   if(m.page!==PAGE_VERSION){location.reload();return}
   if(PERF[m.perf]){perfMode=m.perf;P=PERF[m.perf]}
   showTouches=!!m.showTouches;audioOffered=!!m.audio;ensureAudioPlayback();
+  micOffered=!!m.mic;if(micOffered)enableMic();
   // Plain HTTP cannot run WebCodecs; offer the HTTPS page when CarWithin serves one.
   if(!canWebCodecs&&location.protocol==='http:'&&m.securePort>0){fastLink.href='/https-setup';fastLink.hidden=false}
   return}
@@ -637,7 +699,7 @@ function lift(e){const f=fingers.get(e.pointerId);if(!f)return;if(f.dot)f.dot.re
 touchLayer.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('mousemove',wake);
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden)clearAudio();
+ if(document.hidden){clearAudio();stopMic()}else if(micOffered&&receiverReady)enableMic();
  ensureAudioPlayback();
  if(document.hidden&&fingers.size){fingers.forEach(f=>{if(f.dot)f.dot.remove()});fingers.clear();send({type:'touches',points:[]})}
  if(!document.hidden&&useWebCodecs&&decoder){wcWaiting=true;askKey('页面回到前台')}

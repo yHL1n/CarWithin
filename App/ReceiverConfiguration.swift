@@ -16,6 +16,8 @@ struct ReceiverConfiguration {
     var wifiChannel: UInt8 = 36
     var audioEnabled = true
     var browserAudio = false
+    /// Feed the negotiated voice uplink from the receiver page's microphone (head-unit mic mode).
+    var receiverMic = false
     var airPlayStreamID: UUID?
     var rightHandDrive = false
     var videoOutputPort: UInt16?

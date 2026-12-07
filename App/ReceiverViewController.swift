@@ -61,6 +61,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         return saved
     }()
+    private var selectedMicSource: MicrophoneSource {
+        get { (UserDefaults.standard.object(forKey: "receiverMicSource") as? Int).flatMap(MicrophoneSource.init(rawValue:)) ?? .iphone }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "receiverMicSource") }
+    }
     private var receivesAudioFromAnotherDevice: Bool { modeControl.selectedSegmentIndex == 0 }
     private var soundOutput: SoundOutput {
         if outputMode == .carLife || outputMode == .airPlay || outputMode.usesInstrumentWiFi { return .phone }
@@ -1729,6 +1733,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             : followsCarScreen ? (screen.map { CWL("车机屏幕 {1}", [String(describing: $0.title)]) } ?? CWL("尚无车机屏幕，用固定分辨率")) : CWL("固定尺寸")
         log(CWL("画面计划：{1}×{2} @ {3} FPS {4}（{5}{6}）", [String(describing: plan.width), String(describing: plan.height), String(describing: plan.fps), String(describing: plan.codec.displayName), String(describing: source), String(describing: lightLevel > 0 ? CWL("，减轻档 {1}", [String(describing: lightLevel)]) : "")]))
         config.browserAudio = soundOutput == .browser && config.videoOutputPort != nil && outputMode == .browser
+        config.receiverMic = selectedMicSource == .receiver && config.videoOutputPort != nil && soundOutput != .phone && outputMode == .browser
         if outputMode == .airPlay, config.videoOutputPort != nil { config.airPlayStreamID = UUID() }
         if let profile = outputMode.zeehoProfile {
             config.zeehoHandlebarInput = outputMode == .zeehoAE6
@@ -3791,10 +3796,32 @@ extension ReceiverViewController {
                 row.checked = { [unowned self] in self.soundOutput == output }
                 return row
             }
-            let footer = videoOutputSwitch.isOn
+            var footer = videoOutputSwitch.isOn
                 ? CWL("更改在下次启动 CarPlay 时生效。使用 Wi-Fi 伴音时，通话和 Siri 留在 iPhone。")
                 : CWL("打开局域网接收页后可使用 Wi-Fi 伴音。更改在下次启动 CarPlay 时生效。")
-            return [SettingsSection(footer: footer, rows)]
+            var sections = [SettingsSection(footer: footer, rows)]
+            if videoOutputSwitch.isOn {
+                if selectedMicSource == .receiver {
+                    footer = CWL("通话与 Siri 的语音从接收页设备（车机）的麦克风上传。更改在下次启动 CarPlay 时生效。")
+                }
+                let micRows: [SettingsRow] = [MicrophoneSource.iphone, MicrophoneSource.receiver].map { source in
+                    let isiPhone = source == .iphone
+                    var row = SettingsRow.action(isiPhone ? CWL("iPhone 麦克风") : CWL("车机麦克风"),
+                        icon: (isiPhone ? "iphone" : "mic.fill", .systemOrange)) { [unowned self] in
+                        guard !self.running else {
+                            self.alert(CWL("请先停止 CarPlay"), CWL("停止后即可修改麦克风来源。"))
+                            return
+                        }
+                        self.selectedMicSource = source
+                    }
+                    row.subtitle = { isiPhone ? CWL("用 iPhone 自己的麦克风采集通话与 Siri 语音。")
+                                              : CWL("由打开接收页的车机麦克风收音，语音回传 iPhone 参与通话。") }
+                    row.checked = { [unowned self] in self.selectedMicSource == source }
+                    return row
+                }
+                sections.append(SettingsSection(CWL("通话与 Siri 麦克风"), footer: CWL("车机麦克风需要 HTTPS 接收页（安全上下文）并授权麦克风，通话声音仍按上方「当前输出」播放。更改在下次启动 CarPlay 时生效。"), micRows))
+            }
+            return sections
         }
     }
 

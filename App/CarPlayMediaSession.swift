@@ -51,11 +51,13 @@ final class CarPlayMediaSession {
     /// Consumers opt in; existing output transports keep their current stop policies.
     var onVideoSourceState: ((UUID, Bool) -> Void)?
     init(queue: DispatchQueue, secret: SymmetricKey, peerAddress: String, audioEnabled: Bool, hevc: Bool,
-         verifiedStreams: VerifiedMediaStreams? = nil) {
+         verifiedStreams: VerifiedMediaStreams? = nil, microphoneSource: MicrophoneSource = .iphone) {
         self.queue = queue; self.secret = secret; self.peerAddress = peerAddress
         self.audioEnabled = audioEnabled; self.hevc = hevc
         self.verifiedStreams = verifiedStreams
+        self.microphoneSource = microphoneSource
     }
+    private let microphoneSource: MicrophoneSource
     func setup(_ data: Data) throws -> Data {
         guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
             throw ProtocolError.malformed(CWL("SETUP 属性列表"))
@@ -77,7 +79,8 @@ final class CarPlayMediaSession {
                     let microphonePort = requestsMicrophone ? (stream["dataPort"] as? NSNumber).flatMap { UInt16(exactly: $0.intValue) }.flatMap { $0 > 0 ? $0 : nil } : nil
                     audio.removeValue(forKey: type.intValue)?.stop()
                     let output = try CarPlayAudio(secret: secret, peerAddress: peerAddress,
-                        connectionID: connectionID.uint64Value, format: format, microphonePort: microphonePort)
+                        connectionID: connectionID.uint64Value, format: format, microphonePort: microphonePort,
+                        microphoneSource: microphoneSource)
                     output.onLog = { [weak self] in self?.onLog?($0) }
                     // Keep calls and Siri on the iPhone; only intended playback goes to LAN viewers.
                     if let onBrowserAudio, !requestsMicrophone, !["telephony", "speechrecognition"].contains(audioType) {
@@ -303,6 +306,11 @@ final class CarPlayMediaSession {
             return false
         }
     }
+    /// Uploads one receiver-mic PCM chunk into the negotiated voice uplink (media stream type 100).
+    func ingestReceiverMic(_ pcm: Data) {
+        queue.async { [weak self] in self?.audio[100]?.ingestReceiverMic(pcm) }
+    }
+
     func stop() {
         guard verifiedStreams == nil || eventListener != nil || timing != nil else { return }
         audio.values.forEach { $0.stop() }; audio.removeAll()

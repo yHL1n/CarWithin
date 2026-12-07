@@ -5,6 +5,14 @@ import CryptoKit
 import Darwin
 import Network
 
+/// Where the negotiated voice uplink (calls and Siri) takes its audio from.
+enum MicrophoneSource: Int {
+    /// Capture the iPhone's own microphone (the historical behavior).
+    case iphone = 0
+    /// Accept PCM uploaded by the browser receiver page, so a head unit's microphone feeds calls.
+    case receiver = 1
+}
+
 private final class AudioDatagramPort {
     let port: UInt16
     private var source: DispatchSourceRead?
@@ -58,6 +66,7 @@ final class CarPlayAudio {
     private let output: AVAudioFormat
     private let decoder: NativeAudioDecoder
     private var microphone: NativeMicrophone?
+    private let microphoneSource: MicrophoneSource
     private var queuedFrames = 0
     private var active = true
     private var playing = false
@@ -82,8 +91,10 @@ final class CarPlayAudio {
     #endif
     var onLog: ((String) -> Void)?
     var onBrowserAudio: ((AVAudioPCMBuffer, UInt64) -> Void)?
-    init(secret: SymmetricKey, peerAddress: String, connectionID: UInt64, format: ReceiverAudioFormat, microphonePort: UInt16? = nil) throws {
+    init(secret: SymmetricKey, peerAddress: String, connectionID: UInt64, format: ReceiverAudioFormat, microphonePort: UInt16? = nil,
+         microphoneSource: MicrophoneSource = .iphone) throws {
         self.queue = Self.renderQueue; self.connectionID = connectionID; self.format = format
+        self.microphoneSource = microphoneSource
         decoder = try NativeAudioDecoder(format: format)
         output = decoder.output
         cipher = AudioStream(secret: secret, connectionID: connectionID)
@@ -91,7 +102,8 @@ final class CarPlayAudio {
         control = try AudioDatagramPort(queue: Self.renderQueue, peerAddress: peerAddress)
         dataPort = data.port; controlPort = control.port
         if let microphonePort, !format.isAAC, format.channels == 1 {
-            microphone = NativeMicrophone(secret: secret, connectionID: connectionID, address: peerAddress, port: microphonePort, format: format)
+            microphone = NativeMicrophone(secret: secret, connectionID: connectionID, address: peerAddress, port: microphonePort,
+                format: format, receiverUplink: microphoneSource == .receiver)
         }
         data.onPacket = { [weak self] in self?.receive($0) }
     }
@@ -117,7 +129,7 @@ final class CarPlayAudio {
                 retryPlaybackAt = now + 0.5
                 #if os(iOS)
                 let session = AVAudioSession.sharedInstance()
-                let needsDuplexCategory = microphone != nil || Self.hasSpeakerOverride
+                let needsDuplexCategory = microphone?.capturesLocally == true || Self.hasSpeakerOverride
                 var options: AVAudioSession.CategoryOptions = needsDuplexCategory ? [.defaultToSpeaker] : []
                 if BackgroundKeepAlive.holdsAudioSession { options.insert(.mixWithOthers) }
                 let category: AVAudioSession.Category = needsDuplexCategory ? .playAndRecord : .playback
@@ -229,6 +241,16 @@ final class CarPlayAudio {
         return info
     }
 
+    /// Routes one PCM16 little-endian mono 16 kHz chunk from the browser receiver page into the
+    /// negotiated voice uplink, so a head unit's microphone can feed calls and Siri.
+    func ingestReceiverMic(_ pcm: Data) {
+        guard active, let microphone, !microphone.capturesLocally else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.active else { return }
+            microphone.ingest(pcm)
+        }
+    }
+
     func stop() {
         // Keep this stream alive until its queued teardown completes; a replacement stream may
         // negotiate immediately, but the render queue always observes the old stop first.
@@ -333,6 +355,8 @@ final class NativeAudioDecoder {
 
 /// On-demand mono PCM/Opus capture for a negotiated voice uplink. All state is main-thread.
 /// Music streams never request microphone permission or activate recording.
+/// In receiver-uplink mode nothing is captured locally: PCM uploaded by the receiver page is
+/// fed through the same converter/packetizer pipeline into the CarPlay voice stream.
 private final class NativeMicrophone {
     private let engine = AVAudioEngine()
     private let packetizer: MicrophonePacketizer
@@ -346,14 +370,40 @@ private final class NativeMicrophone {
     private var installedTap = false
     private var pending = Data()
     private var failures = 0
+    private let receiverUplink: Bool
+    private var receivedUplink = false
+    private let uplinkInputFormat = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
     var onLog: ((String) -> Void)?
-    init(secret: SymmetricKey, connectionID: UInt64, address: String, port: UInt16, format: ReceiverAudioFormat) {
-        self.rate = format.sampleRate; self.format = format
+    init(secret: SymmetricKey, connectionID: UInt64, address: String, port: UInt16, format: ReceiverAudioFormat,
+         receiverUplink: Bool = false) {
+        self.rate = format.sampleRate; self.format = format; self.receiverUplink = receiverUplink
         packetizer = MicrophonePacketizer(secret: secret, connectionID: connectionID)
         connection = NWConnection(host: NWEndpoint.Host(address), port: NWEndpoint.Port(rawValue: port)!, using: .udp)
     }
+    /// False when the uplink is fed by the receiver page instead of the iPhone's own microphone.
+    var capturesLocally: Bool { !receiverUplink }
     func start() {
         guard active else { return }
+        if receiverUplink {
+            do {
+                if format.isOpus, opusEncoder == nil { opusEncoder = try NativeOpusEncoder(rate: rate) }
+                guard let target = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
+                      let converter = AVAudioConverter(from: uplinkInputFormat, to: target) else {
+                    throw ProtocolError.malformed(CWL("麦克风格式"))
+                }
+                self.converter = converter
+            } catch {
+                onLog?(CWL("无法启动麦克风：{1}", [String(describing: error.localizedDescription)]))
+                stop(); return
+            }
+            connection.start(queue: .main)
+            onLog?(CWL("车机麦克风模式已开启，等待接收端上传语音"))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, self.active, self.receiverUplink, !self.receivedUplink else { return }
+                self.onLog?(CWL("未收到车机麦克风语音：接收端需打开 HTTPS 接收页并授权麦克风"))
+            }
+            return
+        }
         #if os(iOS)
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
             DispatchQueue.main.async {
@@ -365,6 +415,26 @@ private final class NativeMicrophone {
         #else
         onLog?(CWL("麦克风采集需要使用 iPhone/iPad 目标"))
         #endif
+    }
+    /// Accepts one PCM16 little-endian mono chunk (16 kHz, any length) from the receiver page.
+    func ingest(_ pcm: Data) {
+        guard active, receiverUplink, !pcm.isEmpty, pcm.count % 2 == 0, pcm.count <= format.sampleRate * 4, let converter else { return }
+        let frames = pcm.count / 2
+        if !receivedUplink {
+            receivedUplink = true
+            onLog?(CWL("已收到车机麦克风语音，上行接入通话与 Siri"))
+        }
+        guard let input = AVAudioPCMBuffer(pcmFormat: uplinkInputFormat, frameCapacity: AVAudioFrameCount(frames)),
+              let planes = input.floatChannelData else { return }
+        input.frameLength = AVAudioFrameCount(frames)
+        pcm.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            for index in 0..<frames {
+                let sample = Int16(bitPattern: UInt16(bytes[index * 2]) | UInt16(bytes[index * 2 + 1]) << 8)
+                planes[0][index] = Float(sample) / 32768
+            }
+        }
+        send(input)
     }
     private func beginCapture() {
         do {

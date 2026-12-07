@@ -349,10 +349,12 @@ final class NativeReceiver {
                 self.carLink.start(host: address, port: ReceiverConfiguration.carLinkRelayPort, fps: configuration.maxFPS)
             }
             if let port = configuration.videoOutputPort {
+                self.videoOutput.onReceiverMic = { [weak self] pcm in self?.ingestReceiverMic(pcm) }
                 self.videoOutput.start(port: port, securePort: configuration.secureVideoOutputPort,
                                        width: configuration.width, height: configuration.height, fps: configuration.maxFPS,
                                        performance: configuration.browserPerformance, showTouches: configuration.showTouches,
                                        preferredViewer: preferredViewer, browserAudio: configuration.browserAudio,
+                                       receiverMic: configuration.receiverMic,
                                        airPlayStreamID: configuration.airPlayStreamID, airPlayAddress: configuration.address)
             }
             do { self.airPlayIdentity = advertise ? try AirPlayCredentials() : nil }
@@ -699,6 +701,14 @@ final class NativeReceiver {
         state.media?.stop(); state.media = nil
         sessions.removeValue(forKey: id); connections.removeValue(forKey: id)
     }
+    /// Forwards receiver-mic PCM into every live media session's voice uplink.
+    func ingestReceiverMic(_ pcm: Data) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for state in self.sessions.values { state.media?.ingestReceiverMic(pcm) }
+        }
+    }
+
     private func respond(_ request: RTSPRequest, state: SessionState, configuration: ReceiverConfiguration,
                          identity: AccessoryIdentity) throws -> RTSPResponse {
         switch (request.method, request.target.components(separatedBy: "?")[0]) {
@@ -710,7 +720,8 @@ final class NativeReceiver {
             if state.media == nil {
                 let media = CarPlayMediaSession(queue: queue, secret: secret, peerAddress: state.peerAddress,
                                                 audioEnabled: configuration.audioEnabled, hevc: configuration.videoCodec == .h265,
-                                                verifiedStreams: usesKoveVideoLifecycle ? state.verifiedStreams : nil)
+                                                verifiedStreams: usesKoveVideoLifecycle ? state.verifiedStreams : nil,
+                                                microphoneSource: configuration.receiverMic ? .receiver : .iphone)
                 media.onLog = { [weak self] in self?.log($0) }
                 if configuration.motorcycleProfile?.transport == .kove450RRH264 {
                     let run = generation

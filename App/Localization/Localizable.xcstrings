@@ -1,6 +1,176 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+  "iPhone 麦克风": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "iPhone microphone"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "iPhone 麦克风"
+        }
+      }
+    }
+  },
+  "停止后即可修改麦克风来源。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Stop CarPlay to change the microphone source."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "停止后即可修改麦克风来源。"
+        }
+      }
+    }
+  },
+  "已收到车机麦克风语音，上行接入通话与 Siri": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Head-unit microphone audio received; feeding calls and Siri"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "已收到车机麦克风语音，上行接入通话与 Siri"
+        }
+      }
+    }
+  },
+  "未收到车机麦克风语音：接收端需打开 HTTPS 接收页并授权麦克风": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "No head-unit microphone audio: open the HTTPS receiver page and grant microphone access"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "未收到车机麦克风语音：接收端需打开 HTTPS 接收页并授权麦克风"
+        }
+      }
+    }
+  },
+  "用 iPhone 自己的麦克风采集通话与 Siri 语音。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Captures call and Siri audio with the iPhone's own microphone."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "用 iPhone 自己的麦克风采集通话与 Siri 语音。"
+        }
+      }
+    }
+  },
+  "由打开接收页的车机麦克风收音，语音回传 iPhone 参与通话。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "The head unit's microphone captures your voice and uploads it to the iPhone for calls."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "由打开接收页的车机麦克风收音，语音回传 iPhone 参与通话。"
+        }
+      }
+    }
+  },
+  "车机麦克风需要 HTTPS 接收页（安全上下文）并授权麦克风，通话声音仍按上方「当前输出」播放。更改在下次启动 CarPlay 时生效。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "The head-unit microphone needs the HTTPS receiver page (secure context) and microphone permission; call audio still plays per the sound output above. Applies at the next CarPlay start."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "车机麦克风需要 HTTPS 接收页（安全上下文）并授权麦克风，通话声音仍按上方「当前输出」播放。更改在下次启动 CarPlay 时生效。"
+        }
+      }
+    }
+  },
+  "通话与 Siri 的语音从接收页设备（车机）的麦克风上传。更改在下次启动 CarPlay 时生效。": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Call and Siri voice is uploaded from the receiver device's (head unit's) microphone. Applies at the next CarPlay start."
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "通话与 Siri 的语音从接收页设备（车机）的麦克风上传。更改在下次启动 CarPlay 时生效。"
+        }
+      }
+    }
+  },
+  "通话与 Siri 麦克风": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Call & Siri microphone"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "通话与 Siri 麦克风"
+        }
+      }
+    }
+  },
+  "车机麦克风模式已开启，等待接收端上传语音": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Head-unit microphone mode is on; waiting for the receiver to upload voice"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "车机麦克风模式已开启，等待接收端上传语音"
+        }
+      }
+    }
+  },
   "网络或仪表设置已改变，请重新启动 CarPlay。": {
     "extractionState": "manual",
     "localizations": {
