@@ -335,8 +335,14 @@ final class NativeReceiver {
                 self.carLife.onTouches = { [weak self] in self?.touches(source: "carlife", $0) }
                 self.carLife.onControl = { [weak self] in self?.press($0) }
                 self.carLife.onKeyframeRequest = { [weak self] in self?.requestKeyFrame(reason: $0) }
-                self.carLife.start(targetAddress: configuration.carLifeAddress, width: configuration.width,
-                                   height: configuration.height, fps: configuration.maxFPS)
+                // Head-unit microphone uplink feeds the negotiated CarPlay voice stream.
+                self.carLife.onVoice = { [weak self] pcm in self?.ingestReceiverMic(pcm) }
+                if CarLifeWiredTransport.matchingAccessory() != nil {
+                    self.carLife.startWired(width: configuration.width, height: configuration.height, fps: configuration.maxFPS)
+                } else {
+                    self.carLife.start(targetAddress: configuration.carLifeAddress, width: configuration.width,
+                                       height: configuration.height, fps: configuration.maxFPS)
+                }
             }
             if let address = configuration.carLinkRelayAddress {
                 self.carLink.onState = { [weak self] status in
@@ -760,9 +766,22 @@ final class NativeReceiver {
                     }
                 }
                 if configuration.browserAudio {
-                    media.onBrowserAudio = { [weak self] stream, buffer, stamp in
+                    media.onBrowserAudio = { [weak self] stream, buffer, stamp -> Bool in
                         self?.videoOutput.appendAudio(buffer, stream: stream, stamp: stamp)
+                        return true
                     }
+                }
+                if configuration.carLifeEnabled {
+                    // Calls, music and navigation audio all ride the CarLife lanes to the head unit.
+                    media.forwardsTelephonyAudio = true
+                    media.onBrowserAudio = { [weak self] stream, buffer, _ -> Bool in
+                        guard let self else { return false }
+                        return self.carLife.forwardAudio(stream: stream, buffer: buffer)
+                    }
+                }
+                if configuration.carLifeEnabled, configuration.receiverMic {
+                    media.onMicrophoneNegotiated = { [weak self] in self?.carLife.startVoiceCapture() }
+                    media.onMicrophoneReleased = { [weak self] in self?.carLife.stopVoiceCapture() }
                 }
                 if let nightMode { media.setNightMode(nightMode) }
                 var reportedProjectionVideo = false

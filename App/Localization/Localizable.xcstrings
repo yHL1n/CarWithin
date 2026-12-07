@@ -1,6 +1,227 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+  "有线 CarLife：正在等待 USB 车机（协议 {1}）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: waiting for a USB head unit (protocol {1})"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：正在等待 USB 车机（协议 {1}）"
+        }
+      }
+    }
+  },
+  "有线 CarLife：USB 已连接，等待车机握手（{1}）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: USB connected, waiting for the head-unit handshake ({1})"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：USB 已连接，等待车机握手（{1}）"
+        }
+      }
+    }
+  },
+  "有线 CarLife：未发现支持 {1} 的 USB 车机（{2}）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: no USB head unit supporting {1} found ({2})"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：未发现支持 {1} 的 USB 车机（{2}）"
+        }
+      }
+    }
+  },
+  "有线 CarLife：无法打开 {1} 会话": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: cannot open the {1} session"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：无法打开 {1} 会话"
+        }
+      }
+    }
+  },
+  "有线 CarLife：iAP2 外设通道（EAP）已打开": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: the iAP2 external-accessory channel (EAP) is open"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：iAP2 外设通道（EAP）已打开"
+        }
+      }
+    }
+  },
+  "有线 CarLife：USB 流已结束": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: the USB stream ended"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：USB 流已结束"
+        }
+      }
+    }
+  },
+  "有线 CarLife：外层帧头无效（通道 {1}，长度 {2}）": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: invalid outer frame header (channel {1}, length {2})"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：外层帧头无效（通道 {1}，长度 {2}）"
+        }
+      }
+    }
+  },
+  "USB 车机已断开：{1}": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "USB head unit disconnected: {1}"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "USB 车机已断开：{1}"
+        }
+      }
+    }
+  },
+  "有线 CarLife：EAP 通道已打开，等待车机握手": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: EAP channel open, waiting for the head-unit handshake"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：EAP 通道已打开，等待车机握手"
+        }
+      }
+    }
+  },
+  "有线 CarLife：已断开，正在等待 USB 车机重新连接": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Wired CarLife: disconnected, waiting for the USB head unit to reconnect"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "有线 CarLife：已断开，正在等待 USB 车机重新连接"
+        }
+      }
+    }
+  },
+  "CarLife 音频通道已协商：{1}，{2} Hz / {3} 声道": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "CarLife audio lane negotiated: {1}, {2} Hz / {3} channels"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "CarLife 音频通道已协商：{1}，{2} Hz / {3} 声道"
+        }
+      }
+    }
+  },
+  "导航语音": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Navigation voice"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "导航语音"
+        }
+      }
+    }
+  },
+  "通话语音": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Call voice"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "通话语音"
+        }
+      }
+    }
+  },
   "iPhone 麦克风": {
     "extractionState": "manual",
     "localizations": {

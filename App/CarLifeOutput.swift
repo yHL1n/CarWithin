@@ -40,6 +40,11 @@ final class CarLifeOutput {
     var onTouches: (([TouchPoint]) -> Void)?
     var onControl: ((CarPlayControl) -> Void)?
     var onKeyframeRequest: ((String) -> Void)?
+    /// Head-unit microphone chunks: raw 16 kHz mono S16LE PCM from the VR lane (id 0x58001).
+    var onVoice: ((Data) -> Void)?
+    /// Wired (USB EAP) context; nil while the wireless listeners are used.
+    private var wired: WiredContext?
+    private var wiredRetries = 0
 
     func start(targetAddress: String?, width: Int, height: Int, fps: Int) {
         queue.async { [weak self] in
@@ -76,6 +81,122 @@ final class CarLifeOutput {
     }
 
     func stop() { queue.async { [weak self] in self?.stopOnQueue() } }
+
+    // MARK: Wired (USB EAP) transport
+
+    private struct WiredContext {
+        let transport: CarLifeWiredTransport
+        var session: Session?
+        var links: [Int: Link] = [:]
+    }
+
+    /// Starts CarLife over the USB accessory (iAP2 EAP) instead of the wireless TCP listeners.
+    func startWired(width: Int, height: Int, fps: Int) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.stopOnQueue()
+            self.running = true
+            self.videoWidth = width; self.videoHeight = height; self.maxFPS = max(1, min(60, fps))
+            self.startWiredOnQueue()
+        }
+    }
+
+    private func startWiredOnQueue() {
+        let transport = CarLifeWiredTransport(queue: queue)
+        wired = WiredContext(transport: transport)
+        transport.onLog = { [weak self] in self?.log($0) }
+        transport.onOpen = { [weak self] in self?.wiredOpened() }
+        transport.onFrame = { [weak self] channel, frame in self?.wiredDeliver(channel: channel, frame: frame) }
+        transport.onClosed = { [weak self] reason in self?.wiredClosed(reason: reason) }
+        transport.start()
+        state(CWL("有线 CarLife：正在等待 USB 车机（协议 {1}）", [String(describing: CarLifeWiredTransport.protocolString)]))
+    }
+
+    private func wiredOpened() {
+        guard let context = wired, context.session == nil else { return }
+        wiredRetries = 0
+        let session = makeSession(peer: CWL("USB 车机"))
+        session.usb = true
+        var links: [Int: Link] = [:]
+        for channel in 1...7 {
+            let link = Link(connection: nil, channel: channel, wired: context.transport)
+            links[channel] = link
+            session.attach(link)
+        }
+        wired?.session = session
+        wired?.links = links
+        self.session = session
+        state(CWL("有线 CarLife：EAP 通道已打开，等待车机握手"))
+    }
+
+    private func wiredDeliver(channel: Int, frame: Data) {
+        guard let context = wired, let session = context.session, let link = context.links[channel] else { return }
+        link.buffer.append(frame)
+        do {
+            while let message = try CarLifeFraming.take(from: &link.buffer, channel: link.channel) {
+                try session.receive(message)
+                guard self.wired?.session === session else { return }
+            }
+        } catch {
+            session.close(reason: CWL("协议错误：{1}", [String(describing: error.localizedDescription)]))
+            wiredClosed(reason: nil)
+        }
+    }
+
+    private func wiredClosed(reason: String?) {
+        guard let context = wired else { return }
+        context.session?.close(reason: reason ?? CWL("会话结束"))
+        context.transport.stop()
+        wired = nil
+        if self.session === context.session { self.session = nil }
+        parameters = VideoParameterSets(codec: .h264)
+        if running, wiredRetries < 30 {
+            wiredRetries += 1
+            state(CWL("有线 CarLife：已断开，正在等待 USB 车机重新连接"))
+            queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.running, self.wired == nil else { return }
+                self.startWiredOnQueue()
+            }
+        } else if running {
+            state(CWL("有线 CarLife：USB 连接多次失败，请重新启动 CarPlay"))
+        }
+    }
+
+    /// Maps one decoded CarPlay audio stream onto CarLife audio lanes. Returns false when no
+    /// authenticated CarLife session exists, so the caller can fall back to local playback.
+    func forwardAudio(stream: Int, buffer: AVAudioPCMBuffer) -> Bool {
+        guard let session, session.authenticated, running else { return false }
+        let lane: Session.AudioLane = stream == 102 ? .prompt : (stream == 100 ? .voice : .music)
+        let rate = Int(buffer.format.sampleRate), channels = Int(buffer.format.channelCount)
+        queue.async { [weak self] in
+            guard let self, let pcm = Self.pcm16LE(buffer) else { return }
+            self.session?.audio(lane, pcm, sampleRate: rate, channels: channels)
+        }
+        return true
+    }
+
+    private static func pcm16LE(_ buffer: AVAudioPCMBuffer) -> Data? {
+        let frames = Int(buffer.frameLength), channels = Int(buffer.format.channelCount)
+        guard frames > 0, (1...2).contains(channels), let planes = buffer.floatChannelData else { return nil }
+        var data = Data(capacity: frames * channels * 2)
+        for frame in 0..<frames {
+            for channel in 0..<channels {
+                let value = planes[channel][frame]
+                let bounded = value.isFinite ? min(1, max(-1, value)) : 0
+                var sample = Int16(bounded * 32767).littleEndian
+                withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
+            }
+        }
+        return data
+    }
+
+    func startVoiceCapture() {
+        queue.async { [weak self] in self?.session?.setVoiceCapture(true) }
+    }
+
+    func stopVoiceCapture() {
+        queue.async { [weak self] in self?.session?.setVoiceCapture(false) }
+    }
 
     // MARK: Listeners
 
@@ -157,7 +278,7 @@ final class CarLifeOutput {
     }
 
     private func ended(_ session: Session, link: Link, reason: String?) {
-        link.connection.cancel()
+        link.cancel()
         guard self.session === session, session.owns(link) || !session.active else { return }
         session.close(reason: reason ?? CWL("会话结束"))
         self.session = nil
@@ -327,6 +448,8 @@ final class CarLifeOutput {
         generation = UUID(); running = false
         timer?.cancel(); timer = nil
         listeners.forEach { $0.cancel() }; listeners.removeAll()
+        wired?.transport.stop()
+        wired = nil
         session?.close(reason: CWL("CarPlay 已停止")); session = nil
         parameters = VideoParameterSets(codec: .h264); warnedCodec = false
         if discoverySocket >= 0 { close(discoverySocket); discoverySocket = -1 }
@@ -349,26 +472,41 @@ final class CarLifeOutput {
 
 // MARK: - Transport link
 
-private final class Link {
-    let connection: NWConnection
+final class Link {
+    /// Nil on wired virtual links; their writes go through the shared EAP transport instead.
+    private(set) var connection: NWConnection?
+    private weak var wired: CarLifeWiredTransport?
     let channel: Int
     var buffer = Data()
     var pendingBytes = 0
     /// Last time a write completed (or the first write started); detects stalled sockets.
     var progressAt = DispatchTime.now()
-    init(connection: NWConnection, channel: Int) { self.connection = connection; self.channel = channel }
+    init(connection: NWConnection?, channel: Int, wired: CarLifeWiredTransport? = nil) {
+        self.connection = connection; self.channel = channel; self.wired = wired
+    }
 
     func write(_ data: Data) {
+        if let wired {
+            if pendingBytes == 0 { progressAt = .now() }
+            guard wired.enqueue(channel: channel, frame: data) else { return }
+            pendingBytes += data.count
+            return
+        }
+        guard let connection else { return }
         if pendingBytes == 0 { progressAt = .now() }
         pendingBytes += data.count
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
             self.pendingBytes = max(0, self.pendingBytes - data.count)
             self.progressAt = .now()
-            if error != nil { self.connection.cancel() }
+            if error != nil { self.connection?.cancel() }
         })
     }
-    var stalled: Bool { pendingBytes > 0 && DispatchTime.now().uptimeNanoseconds - progressAt.uptimeNanoseconds > 4_000_000_000 }
+    var stalled: Bool {
+        if let wired { return wired.backlogBytes > CarLifeWiredTransport.maximumBacklogBytes }
+        return pendingBytes > 0 && DispatchTime.now().uptimeNanoseconds - progressAt.uptimeNanoseconds > 4_000_000_000
+    }
+    func cancel() { connection?.cancel() }
 }
 
 // MARK: - Framing
@@ -591,6 +729,12 @@ private final class Session {
     let peer: String
     private(set) var active = true
     private(set) var authenticated = false
+    /// USB (EAP) sessions report CONNECT_TYPE=2 in the feature handshake; wireless reports 5.
+    var usb = false
+    /// Head-unit microphone uplink: raw 16 kHz mono S16LE PCM chunks (VR lane, id 0x58001).
+    var onVoice: ((Data) -> Void)?
+    private var lanes: [AudioLane: LaneState] = [:]
+    private var voiceCaptureOn = false
     private var channels: [Int: Link] = [:]
     private let crypto = CarLifeCrypto()
     private var profile: Profile?
@@ -623,7 +767,7 @@ private final class Session {
     }
 
     func attach(_ link: Link) {
-        channels.updateValue(link, forKey: link.channel)?.connection.cancel()
+        channels.updateValue(link, forKey: link.channel)?.cancel()
         if link.channel == 1 { log?(CWL("车机 {1} 已连接", [String(describing: peer)])) }
     }
     func owns(_ link: Link) -> Bool { channels[link.channel] === link }
@@ -631,6 +775,8 @@ private final class Session {
 
     func receive(_ wire: CarLifeMessage) throws {
         guard active else { return }
+        // The VR microphone uplink rides channel 5 unencrypted: raw PCM, no sub-header.
+        if wire.channel == 5, wire.id == 0x58001 { onVoice?(wire.payload); return }
         let message = try crypto.transform(wire, encrypt: false)
         guard profile != nil || message.id == 98305 else { return }
         func proto() throws -> CarLifeProto { try CarLifeProto(parsing: message.payload) }
@@ -662,7 +808,7 @@ private final class Session {
         case 98380:
             try require(authAccepted, "unexpected_phase")
             established(reason: CWL("认证通过"))
-            let flags: [(String, Int64)] = [("AAC_SUPPORT", 0), ("CONTENT_ENCRYPTION", 0), ("CONNECT_TYPE", 5)]
+            let flags: [(String, Int64)] = [("AAC_SUPPORT", 0), ("CONTENT_ENCRYPTION", 0), ("CONNECT_TYPE", usb ? 2 : 5)]
             var writer = CarLifeProtoWriter().number(1, Int64(flags.count))
             for (key, value) in flags { writer = writer.bytes(2, CarLifeProtoWriter().text(1, key).number(2, value).data) }
             send(1, 65617, writer.data)
@@ -883,11 +1029,66 @@ private final class Session {
         }
     }
 
+    // MARK: Audio lanes (phone → head unit)
+
+    /// CarLife audio lanes: music on channel 3, navigation/TTS prompts on channel 4, and the
+    /// full-duplex voice lane on channel 5 (call downlink; its uplink is the VR microphone).
+    enum AudioLane {
+        case music, prompt, voice
+        var channel: Int {
+            switch self { case .music: return 3; case .prompt: return 4; case .voice: return 5 }
+        }
+        var ids: (begin: Int, data: Int, end: Int) {
+            switch self {
+            case .music: return (0x30001, 0x30006, 0x30002)
+            case .prompt: return (0x40001, 0x40003, 0x40002)
+            case .voice: return (0x50002, 0x50003, 0x50004)
+            }
+        }
+    }
+
+    private struct LaneState {
+        var rate = 0
+        var channels = 0
+        var pending = Data()
+    }
+
+    /// Streams one PCM16 little-endian chunk into a lane, sending the format header on format
+    /// changes and chunking at 40 ms (sampleRate/25 frames), per the Baidu audio lane spec.
+    func audio(_ lane: AudioLane, _ pcm: Data, sampleRate: Int, channels: Int) {
+        guard active, authenticated, !pcm.isEmpty, channels >= 1, channels <= 2, (8000...96000).contains(sampleRate) else { return }
+        var state = lanes[lane] ?? LaneState()
+        if state.rate != sampleRate || state.channels != channels {
+            if state.rate != 0 { _ = send(lane.channel, lane.ids.end) }
+            let header = CarLifeProtoWriter().number(1, Int64(sampleRate)).number(2, Int64(channels)).number(3, 16).data
+            send(lane.channel, lane.ids.begin, header)
+            state = LaneState(); state.rate = sampleRate; state.channels = channels
+            log?(CWL("CarLife 音频通道已协商：{1}，{2} Hz / {3} 声道", [String(describing: lane == .music ? CWL("音乐") : lane == .prompt ? CWL("导航语音") : CWL("通话语音")), String(describing: sampleRate), String(describing: channels)]))
+        }
+        state.pending.append(pcm)
+        let chunkBytes = (sampleRate / 25) * channels * 2
+        while state.pending.count >= chunkBytes {
+            send(lane.channel, lane.ids.data, Data(state.pending.prefix(chunkBytes)))
+            state.pending.removeFirst(chunkBytes)
+        }
+        lanes[lane] = state
+    }
+
+    /// Asks the head unit to start (0x10024) or stop (0x10023) streaming its microphone.
+    func setVoiceCapture(_ on: Bool) {
+        guard active, authenticated, on != voiceCaptureOn else { return }
+        if send(1, on ? 0x10024 : 0x10023) { voiceCaptureOn = on }
+    }
+
     func close(reason: String) {
         guard active else { return }
         active = false
         log?(CWL("会话结束：{1}（已发送 {2} 帧）", [String(describing: reason), String(describing: framesSent)]))
-        channels.values.forEach { $0.connection.cancel() }
+        if authenticated {
+            for (lane, state) in lanes where state.rate != 0 { _ = send(lane.channel, lane.ids.end) }
+            if voiceCaptureOn { _ = send(1, 65571) }
+        }
+        channels.values.forEach { $0.cancel() }
         channels.removeAll()
         releaseTouches()
     }

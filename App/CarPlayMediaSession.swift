@@ -45,7 +45,13 @@ final class CarPlayMediaSession {
     private(set) var videoSourceID: UUID?
     private(set) var videoSourceActive = false
     var onLog: ((String) -> Void)?
-    var onBrowserAudio: ((Int, AVAudioPCMBuffer, UInt64) -> Void)?
+    /// Returning true consumes the buffer (forwarded); false falls back to local playback.
+    var onBrowserAudio: ((Int, AVAudioPCMBuffer, UInt64) -> Bool)?
+    /// CarLife output forwards even the telephony stream's audio to the head unit.
+    var forwardsTelephonyAudio = false
+    /// The negotiated voice uplink (calls and Siri) exists; e.g. start CarLife VR mic capture.
+    var onMicrophoneNegotiated: (() -> Void)?
+    var onMicrophoneReleased: (() -> Void)?
     var onVideo: ((Data, VideoCodec) -> Void)?
     /// Queue-confined source lifecycle. No timer: a quiet TCP stream can be a static page.
     /// Consumers opt in; existing output transports keep their current stop policies.
@@ -82,11 +88,13 @@ final class CarPlayMediaSession {
                         connectionID: connectionID.uint64Value, format: format, microphonePort: microphonePort,
                         microphoneSource: microphoneSource)
                     output.onLog = { [weak self] in self?.onLog?($0) }
-                    // Keep calls and Siri on the iPhone; only intended playback goes to LAN viewers.
-                    if let onBrowserAudio, !requestsMicrophone, !["telephony", "speechrecognition"].contains(audioType) {
+                    // Keep calls and Siri on the iPhone unless a CarLife bridge forwards them;
+                    // only intended playback goes to LAN viewers.
+                    if let onBrowserAudio, forwardsTelephonyAudio || (!requestsMicrophone && !["telephony", "speechrecognition"].contains(audioType)) {
                         let streamType = type.intValue
                         output.onBrowserAudio = { buffer, stamp in onBrowserAudio(streamType, buffer, stamp) }
                     }
+                    if requestsMicrophone { onMicrophoneNegotiated?() }
                     audio[type.intValue] = output
                     hadAudio = true
                     replies.append(["type": type, "dataPort": output.dataPort, "controlPort": output.controlPort,
@@ -331,6 +339,7 @@ final class CarPlayMediaSession {
         for stream in streams {
             guard let type = stream["type"] as? NSNumber else { continue }
             if type.intValue == 110 { stopVideoSource() }
+            if type.intValue == 100, audio[type.intValue] != nil { onMicrophoneReleased?() }
             audio.removeValue(forKey: type.intValue)?.stop()
         }
         return false

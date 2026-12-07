@@ -65,6 +65,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         get { (UserDefaults.standard.object(forKey: "receiverMicSource") as? Int).flatMap(MicrophoneSource.init(rawValue:)) ?? .iphone }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "receiverMicSource") }
     }
+    private var micSourceExplicitlyChosen: Bool { UserDefaults.standard.object(forKey: "receiverMicSource") != nil }
     private var receivesAudioFromAnotherDevice: Bool { modeControl.selectedSegmentIndex == 0 }
     private var soundOutput: SoundOutput {
         if outputMode == .carLife || outputMode == .airPlay || outputMode.usesInstrumentWiFi { return .phone }
@@ -1734,6 +1735,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         log(CWL("画面计划：{1}×{2} @ {3} FPS {4}（{5}{6}）", [String(describing: plan.width), String(describing: plan.height), String(describing: plan.fps), String(describing: plan.codec.displayName), String(describing: source), String(describing: lightLevel > 0 ? CWL("，减轻档 {1}", [String(describing: lightLevel)]) : "")]))
         config.browserAudio = soundOutput == .browser && config.videoOutputPort != nil && outputMode == .browser
         config.receiverMic = selectedMicSource == .receiver && config.videoOutputPort != nil && soundOutput != .phone && outputMode == .browser
+        // CarLife defaults to the head-unit microphone (the car mic feeds calls and Siri);
+        // an explicit iPhone-microphone choice wins.
+        if outputMode == .carLife, !micSourceExplicitlyChosen || selectedMicSource == .receiver {
+            config.receiverMic = true
+        }
         if outputMode == .airPlay, config.videoOutputPort != nil { config.airPlayStreamID = UUID() }
         if let profile = outputMode.zeehoProfile {
             config.zeehoHandlebarInput = outputMode == .zeehoAE6
@@ -2170,7 +2176,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 return
             }
             var config = ReceiverConfiguration(name: nameField.text ?? "CarWithin", address: address,
-                ssid: ssidField.text ?? "", password: password, wifiChannel: channel, audioEnabled: soundOutput != .phone || audioRequiredForInstrument,
+                ssid: ssidField.text ?? "", password: password, wifiChannel: channel, audioEnabled: soundOutput != .phone || audioRequiredForInstrument || outputMode == .carLife,
                 videoOutputPort: outputPort, secureVideoOutputPort: httpsPort,
                 deviceID: ReceiverConfiguration.persistentDeviceID())
             if !restartingAutomatically {
@@ -2235,7 +2241,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let addresses = ReceiverConfiguration.localIPv4Addresses()
         if !addresses.contains(ipField.text ?? "") { ipField.text = browserAddress ?? addresses.first }
         var config = ReceiverConfiguration(name: nameField.text ?? "CarWithin", address: ipField.text ?? "",
-            ssid: ssidField.text ?? "", password: password, wifiChannel: channel, audioEnabled: soundOutput != .phone || audioRequiredForInstrument,
+            ssid: ssidField.text ?? "", password: password, wifiChannel: channel, audioEnabled: soundOutput != .phone || audioRequiredForInstrument || outputMode == .carLife,
             videoOutputPort: outputPort, secureVideoOutputPort: httpsPort,
             deviceID: ReceiverConfiguration.persistentDeviceID())
         configureDisplay(&config)
@@ -3800,7 +3806,7 @@ extension ReceiverViewController {
                 ? CWL("更改在下次启动 CarPlay 时生效。使用 Wi-Fi 伴音时，通话和 Siri 留在 iPhone。")
                 : CWL("打开局域网接收页后可使用 Wi-Fi 伴音。更改在下次启动 CarPlay 时生效。")
             var sections = [SettingsSection(footer: footer, rows)]
-            if videoOutputSwitch.isOn {
+            if videoOutputSwitch.isOn || outputMode == .carLife {
                 if selectedMicSource == .receiver {
                     footer = CWL("通话与 Siri 的语音从接收页设备（车机）的麦克风上传。更改在下次启动 CarPlay 时生效。")
                 }

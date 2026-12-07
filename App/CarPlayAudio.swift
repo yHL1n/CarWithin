@@ -90,7 +90,9 @@ final class CarPlayAudio {
     private static var hasSpeakerOverride = false
     #endif
     var onLog: ((String) -> Void)?
-    var onBrowserAudio: ((AVAudioPCMBuffer, UInt64) -> Void)?
+    /// Returning true consumes the decoded buffer (forwarded to a display, e.g. CarLife lanes);
+    /// false falls through to local playback on this device.
+    var onBrowserAudio: ((AVAudioPCMBuffer, UInt64) -> Bool)?
     init(secret: SymmetricKey, peerAddress: String, connectionID: UInt64, format: ReceiverAudioFormat, microphonePort: UInt16? = nil,
          microphoneSource: MicrophoneSource = .iphone) throws {
         self.queue = Self.renderQueue; self.connectionID = connectionID; self.format = format
@@ -117,10 +119,7 @@ final class CarPlayAudio {
             if let lastTimestamp, Int32(bitPattern: packet.timestamp &- lastTimestamp) <= 0 { latePackets += 1; return }
             lastTimestamp = packet.timestamp
             guard let buffer = try decoder.decode(packet.samples) else { return }
-            if let onBrowserAudio {
-                onBrowserAudio(buffer, browserTimestamp(packet.timestamp, arrival: arrival))
-                return
-            }
+            if let onBrowserAudio, onBrowserAudio(buffer, browserTimestamp(packet.timestamp, arrival: arrival)) { return }
             let frames = Int(buffer.frameLength)
             guard queuedFrames + frames <= format.sampleRate * 2 else { overflowPackets += 1; return }
             if !playing {
