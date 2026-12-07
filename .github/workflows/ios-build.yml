@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     name: Build unsigned IPA
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -23,6 +23,7 @@ jobs:
           latest=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           echo "DEVELOPER_DIR=$latest" >> "$GITHUB_ENV"
           echo "Using Xcode at $latest"
+          xcodebuild -version
 
       - name: Stage MFi accessory identity
         env:
