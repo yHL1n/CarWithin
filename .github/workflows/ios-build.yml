@@ -47,9 +47,26 @@ jobs:
         run: python3 Tools/generate_project.py
 
       - name: Build (unsigned, device)
-        run: xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
-          -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO \
-          -derivedDataPath build/source
+        run: |
+          set -o pipefail
+          xcodebuild -project TDSCarKit.xcodeproj -list || true
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath build/source 2>&1 | tee build.log
+
+      - name: Publish build errors to summary
+        if: always()
+        run: |
+          {
+            echo "### xcodebuild errors"
+            echo '```'
+            grep -E "error:|warning: .*deprecat|does not contain a scheme|Unable to find|×" build.log 2>/dev/null | head -40 || echo "(no error lines captured)"
+            echo '```'
+            echo "### last 30 log lines"
+            echo '```'
+            tail -30 build.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package IPA
         run: |
