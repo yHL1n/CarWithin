@@ -473,7 +473,7 @@ final class CarLifeOutput {
 
 // MARK: - Transport link
 
-final class Link {
+private final class Link {
     /// Nil on wired virtual links; their writes go through the shared EAP transport instead.
     private(set) var connection: NWConnection?
     private weak var wired: CarLifeWiredTransport?
