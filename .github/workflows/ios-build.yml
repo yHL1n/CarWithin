@@ -49,7 +49,7 @@ jobs:
       - name: Build (unsigned, device)
         run: |
           set -o pipefail
-          xcodebuild -project TDSCarKit.xcodeproj -list || true
+          xcodebuild -project TDSCarKit.xcodeproj -list 2>&1 | tee schemelist.txt || true
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO \
             -derivedDataPath build/source 2>&1 | tee build.log
@@ -58,15 +58,17 @@ jobs:
         if: always()
         run: |
           {
-            echo "### xcodebuild errors"
-            echo '```'
-            grep -E "error:|warning: .*deprecat|does not contain a scheme|Unable to find|×" build.log 2>/dev/null | head -40 || echo "(no error lines captured)"
-            echo '```'
-            echo "### last 30 log lines"
-            echo '```'
-            tail -30 build.log 2>/dev/null || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "### xcodebuild -list"
+            cat schemelist.txt 2>/dev/null || true
+            echo "### last 40 log lines"
+            tail -40 build.log 2>/dev/null || true
+          } > summary.md || true
+          cat summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E "error:" build.log 2>/dev/null | sort -u | head -8 | while IFS= read -r line; do
+            echo "::error::${line:0:300}"
+          done
+          if [ ! -s build.log ]; then echo "::error::build.log missing - build step produced no log"; fi
+          head -12 summary.md | while IFS= read -r line; do echo "::notice::${line:0:200}"; done
 
       - name: Package IPA
         run: |
