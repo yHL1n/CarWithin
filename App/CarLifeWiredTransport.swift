@@ -86,7 +86,7 @@ final class CarLifeWiredTransport: NSObject, StreamDelegate {
         backlogBytes += packet.count
         if let thread = pumpThread {
             // hasSpaceAvailable is edge-triggered: after queueing, explicitly ask the pump to drain.
-            perform(#selector(CarLifeWiredTransport.kickWrites), on: thread, with: nil, waitUntilDone: false, modes: [RunLoop.defaultMode.rawValue])
+            perform(#selector(CarLifeWiredTransport.kickWrites), on: thread, with: nil, waitUntilDone: false, modes: [RunLoop.Mode.default.rawValue])
         }
         return true
     }
@@ -140,7 +140,7 @@ final class CarLifeWiredTransport: NSObject, StreamDelegate {
         pumpThread = thread
         thread.start()
         ready.wait()
-        perform(#selector(CarLifeWiredTransport.scheduleStreams), on: thread, with: nil, waitUntilDone: false, modes: [RunLoop.defaultMode.rawValue])
+        perform(#selector(CarLifeWiredTransport.scheduleStreams), on: thread, with: nil, waitUntilDone: false, modes: [RunLoop.Mode.default.rawValue])
     }
 
     private var isStopped: Bool { Thread.current.isCancelled }
@@ -226,7 +226,7 @@ final class CarLifeWiredTransport: NSObject, StreamDelegate {
 
     private func teardownOnQueue(reason: String) {
         guard session != nil || pumpThread != nil else { return }
-        perform(#selector(CarLifeWiredTransport.teardownStreams), on: pumpThread ?? Thread.current, with: nil, waitUntilDone: false, modes: [RunLoop.defaultMode.rawValue])
+        perform(#selector(CarLifeWiredTransport.teardownStreams), on: pumpThread ?? Thread.current, with: nil, waitUntilDone: false, modes: [RunLoop.Mode.default.rawValue])
         onClosed?(reason)
         if let accessory { onLog?(CWL("USB 车机已断开：{1}", [String(describing: accessory.name)])) }
         stateLock.lock()

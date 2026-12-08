@@ -261,7 +261,8 @@ final class CarLifeOutput {
     }
 
     private func receive(_ link: Link, session: Session) {
-        link.connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self, weak session, weak link] data, _, complete, error in
+        guard let connection = link.connection else { return }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self, weak session, weak link] data, _, complete, error in
             guard let self, let session, let link, self.session === session, session.owns(link) else { return }
             if let data { link.buffer.append(data) }
             do {
