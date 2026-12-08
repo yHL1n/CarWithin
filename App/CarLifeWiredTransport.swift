@@ -10,7 +10,7 @@ import ExternalAccessory
 /// in 16 KiB chunks (Baidu CarLife integration guide §6.1.2.5; the same framing the
 /// OpenXPlay-Stream USB mode speaks). Incoming bytes are demultiplexed by channel and handed
 /// to CarLifeOutput, which parses each channel's inner frame headers there.
-final class CarLifeWiredTransport: NSObject, NSStreamDelegate {
+final class CarLifeWiredTransport: NSObject, StreamDelegate {
     static let protocolString = "com.baidu.CarLifeVehicleProtocol"
     /// Largest single write handed to the stream at once.
     private static let chunkBytes = 16 * 1024

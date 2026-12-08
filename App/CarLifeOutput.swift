@@ -4,6 +4,7 @@
 // CarlifeSession, CarlifeOutput, ReceiverProfile). Experimental; see THIRD_PARTY_NOTICES.txt.
 import Foundation
 import Network
+import AVFoundation
 import CryptoKit
 import CommonCrypto
 import Security
