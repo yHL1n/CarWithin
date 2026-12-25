@@ -65,6 +65,8 @@ final class SameDeviceProbe {
         } catch { finish(CWL("本机传输失败：{1}", [String(describing: error.localizedDescription)])) }
     }
     func stop() {
+        // 型格 0.7.1 同款：告知 iOS 停推路线引导，避免它继续向已停止的配件推送 0x5201/0x5202。
+        if rgiAlive { try? send(HondaRGI.stopUpdates()) }
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
         identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
         session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false

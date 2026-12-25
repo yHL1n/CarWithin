@@ -11,7 +11,8 @@ enum HondaRGI {
     static let maneuverID: UInt16 = 0x5202
     static let laneID: UInt16 = 0x5204
     /// 订阅与 Identify 0x001E 组件声明共用的虚拟车机 RouteGuidance 组件 ID。
-    static let componentID: UInt16 = 1
+    /// 型格 0.7.1 实证值：Identify、0x5200、0x5203 三处必须一致，否则 iOS 忽略请求。
+    static let componentID: UInt16 = 0x0010
 
     /// RouteGuidanceState（mediabase CDIONavigationMetadataTypeInfo 枚举，实机验证值）。
     enum RouteState {
@@ -36,7 +37,11 @@ enum HondaRGI {
         ])
     }
 
-    static func stopUpdates() -> IAP2Message { IAP2Message(id: stopUpdatesID, parameters: []) }
+    /// StopRouteGuidanceUpdates 必须携带同一组件 ID，iOS 才会停推 0x5201/0x5202。
+    static func stopUpdates() -> IAP2Message {
+        let component = Data([UInt8(componentID >> 8), UInt8(componentID & 0xff)])
+        return IAP2Message(id: stopUpdatesID, parameters: [IAP2Parameter(id: 0x0000, value: component)])
+    }
 
     // MARK: - 0x5201 RouteGuidanceUpdate
 

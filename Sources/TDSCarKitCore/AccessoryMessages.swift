@@ -45,9 +45,22 @@ public enum AccessoryMessages {
                                       routeGuidanceComponent: UInt16? = nil) throws -> IAP2Message {
         let mac = deviceID.split(separator: ":").compactMap { UInt8($0, radix: 16) }
         guard mac.count == 6 else { throw ProtocolError.malformed("accessory device ID") }
+        // 消息能力列表（参数 6=发出 / 7=接收）：开启路线引导时追加 0x52xx——型格 0.7.1 实证，
+        // 只声明 RouteGuidanceDisplayComponent 而不加消息列表，iOS 不发路线引导。
+        var sentIDs: [UInt16] = [0x4301]
+        var receivedIDs: [UInt16] = [0x4300]
+        if routeGuidanceComponent != nil {
+            sentIDs += [0x5200, 0x5203]
+            receivedIDs += [0x5201, 0x5202, 0x5204]
+        }
+        func idList(_ ids: [UInt16]) -> Data {
+            var data = Data(capacity: ids.count * 2)
+            for id in ids { data.append(UInt8(id >> 8)); data.append(UInt8(id & 0xff)) }
+            return data
+        }
         var fields = [string(0, name), string(1, "CP-Receiver-1"), string(2, "OEM"), string(3, "SN000001"),
             string(4, "1.0.0"), string(5, "1.0.0"),
-            IAP2Parameter(id: 6, value: Data([0x43, 1])), IAP2Parameter(id: 7, value: Data([0x43, 0])),
+            IAP2Parameter(id: 6, value: idList(sentIDs)), IAP2Parameter(id: 7, value: idList(receivedIDs)),
             IAP2Parameter(id: 8, value: Data([0])), IAP2Parameter(id: 9, value: Data([0, 0])),
             string(12, "en"), string(13, "en")]
         fields.append(try group(16, [IAP2Parameter(id: 0, value: Data([0, 1])), string(1, "USBHost"),

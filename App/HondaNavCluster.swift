@@ -95,8 +95,11 @@ enum HondaTurnKind: Int {
 /// Apple ManeuverType（0..53、255）→ 本田 TurnKind。
 /// 按右行交通（中国大陆）假设；环岛出口序号按绕行方位近似：1–2 出≈向右、3–4 出≈向前、≥5 出≈向左。
 /// 高德 CarPlay 环岛恒发 junctionType=0 且无角度（反汇编实证），因此映射不依赖 junctionType 与角度。
+/// 与型格 0.7.1 的差异：8(匝道出口)/9(汇入)/17(换渡轮)/51(变高速)型格不发卡，这里给出合理箭头
+/// （国内高速匝道在右侧），避免高速全程无卡——这是"仪表卡片简陋"抱怨的一个来源；
+/// 255(NOT_SET)/未知值双方都不映射：错误的箭头不如没有箭头。
 enum HondaTurnKindMap {
-    static func hondaCode(appleType: Int64) -> Int {
+    static func hondaCode(appleType: Int64) -> Int? {
         switch appleType {
         case 1: return HondaTurnKind.left.rawValue
         case 2: return HondaTurnKind.right.rawValue
@@ -129,7 +132,7 @@ enum HondaTurnKindMap {
             if exit <= 2 { return HondaTurnKind.ringRight.rawValue }
             if exit <= 4 { return HondaTurnKind.ringFront.rawValue }
             return HondaTurnKind.ringLeft.rawValue
-        default: return HondaTurnKind.front.rawValue        // 255 NOT_SET 等未知值
+        default: return nil                                  // 255 NOT_SET / 未知值：不发卡
         }
     }
 }

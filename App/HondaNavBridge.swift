@@ -33,11 +33,15 @@ final class HondaNavBridge {
     private var maneuvers: [UInt16: Slot] = [:]
     private var currentManeuverIndex: UInt16?
     private var lastCard: HondaNavCard?
-    private var arrivedCardShown = false
     // —— 防抖令牌
     private var zeroToken = 0
-    private var hideToken = 0
     private var lastAnnounceAt = TimeInterval(0)
+    // —— 诊断与看门狗
+    private var lastRGIActivity: TimeInterval?
+    private var sourceLogged = false
+    private var notSubscribedLogged = false
+    private var unmappedLogged = false
+    private var staleTimer: DispatchSourceTimer?
 
     private struct Slot {
         var maneuver: HondaRGI.Maneuver
@@ -48,8 +52,9 @@ final class HondaNavBridge {
         /// route_state=0 的普通宽限（毫秒）；重算路线后的 0 用长宽限。
         static let zeroGraceSeconds = 0.8
         static let zeroGraceAfterReroute = 30.0
-        /// 到达卡片展示多久后清除。
-        static let arrivalCardSeconds = 5.0
+        /// 引导数据停止更新多久视为路线结束（型格 0.7.1 同值）：导航 App 崩溃或被划掉后，
+        /// 仪表不能永久挂着最后一个箭头。
+        static let staleSeconds = 15.0
         /// 缓存上限（对齐 luka 项目 MANEUVER_CACHE_SIZE；长途高速常见 20+ 引导点）。
         static let maneuverCacheLimit = 32
     }
@@ -73,17 +78,43 @@ final class HondaNavBridge {
         queue.async { [weak self] in self?.handle(event) }
     }
 
+    // MARK: - Stale 看门狗（事件驱动不来的话，定时兜底清卡）
+
+    private func startStaleWatch() {
+        staleTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 5, repeating: 5)
+        timer.setEventHandler { [weak self] in self?.checkStale() }
+        timer.resume()
+        staleTimer = timer
+    }
+
+    private func stopStaleWatch() {
+        staleTimer?.cancel()
+        staleTimer = nil
+    }
+
+    private func checkStale() {
+        guard routeActive, let last = lastRGIActivity else { return }
+        if Date().timeIntervalSince1970 - last > Constants.staleSeconds {
+            clearRoute(reason: CWL("导航数据停止更新"))
+        }
+    }
+
     // MARK: - CarLife 会话事件
 
     private func handle(_ event: CarLifeNavEvent) {
         switch event {
         case .sessionReady:
             sessionReady = true; tbtStarted = false; moduleRunning = false
+            startStaleWatch()
         case .sessionEnded:
             sessionReady = false; tbtStarted = false; moduleRunning = false
-            routeActive = false; rerouting = false; arrivedCardShown = false
+            stopStaleWatch()
+            routeActive = false; rerouting = false
             currentManeuverIndex = nil; order = []; maneuvers.removeAll()
             distanceToManeuver = nil; etaSeconds = nil; lastCard = nil
+            lastRGIActivity = nil; sourceLogged = false; notSubscribedLogged = false; unmappedLogged = false
         case .moduleControl(let moduleID, let status):
             guard moduleID == HondaNavWire.naviModuleID else {
                 log?(CWL("车机控制了非导航模块 {1}（状态 {2}），忽略", [String(describing: moduleID), String(describing: status)]))
@@ -121,6 +152,11 @@ final class HondaNavBridge {
     // MARK: - Route Guidance 整流
 
     private func apply(_ update: HondaRGI.Update) {
+        lastRGIActivity = Date().timeIntervalSince1970
+        if !sourceLogged, let name = update.sourceName, !name.isEmpty {
+            sourceLogged = true
+            log?(CWL("导航源：{1}，引导元数据支持={2}", [String(describing: name), String(describing: update.sourceSupportsRouteGuidance ?? true)]))
+        }
         if let supports = update.sourceSupportsRouteGuidance {
             sourceSupportsRG = supports
             if !supports {
@@ -151,8 +187,9 @@ final class HondaNavBridge {
                 rerouting = true
                 log?(CWL("CarPlay 导航重算路线，暂停仪表刷新"))
             case HondaRGI.RouteState.arrived:
+                // 型格 0.7.1 同款：arrived 视为路线结束（终点卡已由 ARRIVE 机动提前渲染）。
                 cancelZeroHold(); rerouting = false
-                showArrivalCard()
+                clearRoute(reason: CWL("已到达"))
             default: // 1 ROUTE_SET / 3 LOADING / 4 LOCATING / 6 PROCEED
                 cancelZeroHold()
                 rerouting = false
@@ -171,6 +208,7 @@ final class HondaNavBridge {
     }
 
     private func apply(_ maneuver: HondaRGI.Maneuver) {
+        lastRGIActivity = Date().timeIntervalSince1970
         guard let index = maneuver.index else { return }
         var slot = maneuvers[index] ?? Slot(maneuver: maneuver, totalDistance: nil)
         slot.maneuver = maneuver
@@ -209,7 +247,6 @@ final class HondaNavBridge {
     private func cancelZeroHold() { zeroToken += 1 }
 
     private func beginRoute() {
-        arrivedCardShown = false
         currentManeuverIndex = nil
         log?(CWL("CarPlay 导航引导开始，等待转向数据"))
     }
@@ -217,7 +254,14 @@ final class HondaNavBridge {
     // MARK: - 卡片生成
 
     private func refreshCard() {
-        guard sessionReady, tbtStarted, routeActive, !rerouting else { return }
+        guard sessionReady, routeActive, !rerouting else { return }
+        guard tbtStarted else {
+            if !notSubscribedLogged {
+                notSubscribedLogged = true
+                log?(CWL("引导数据已就绪，车机尚未订阅 TBT（等待 0x18045 订阅开始）"))
+            }
+            return
+        }
         guard let index = order.first, var slot = maneuvers[index] else { return }
         let distance = max(0, distanceToManeuver ?? slot.maneuver.distanceBetween ?? 0)
         if slot.totalDistance == nil {
@@ -227,20 +271,25 @@ final class HondaNavBridge {
         }
         let total = max(0, slot.totalDistance ?? distance)
         let isNewManeuver = index != currentManeuverIndex
-        if isNewManeuver {
-            currentManeuverIndex = index
-            arrivedCardShown = false
-        }
+        if isNewManeuver { currentManeuverIndex = index }
         let appleType = slot.maneuver.type ?? 255
+        guard let kindCode = HondaTurnKindMap.hondaCode(appleType: appleType) else {
+            if !unmappedLogged {
+                unmappedLogged = true
+                log?(CWL("机动类型 {1} 无安全映射，跳过卡片（错误的箭头不如没有箭头）", [String(describing: appleType)]))
+            }
+            return
+        }
         let roadCandidates = [slot.maneuver.afterRoadName, slot.maneuver.maneuverDescription, currentRoad]
         let roadName = HondaClusterText.fit(roadCandidates.first(where: { !($0 ?? "").isEmpty }) ?? "")
         let card = HondaNavCard(
             action: (isNewManeuver || lastCard == nil) ? .show : .update,
-            turnKindCode: HondaTurnKindMap.hondaCode(appleType: appleType),
+            turnKindCode: kindCode,
             roadName: roadName,
             totalDistance: total,
             remainDistance: distance,
-            etaSeconds: etaSeconds ?? 0)
+            // 型格 0.7.1 实证安全值：iOS 只发布到终点的时间，不是到下一引导点的，宁可不发。
+            etaSeconds: 0)
         // 内容没变就不发（距离每秒都会刷新，重复发只会让车机忙）。
         if let last = lastCard, !isNewManeuver, last.turnKindCode == card.turnKindCode,
            last.roadName == card.roadName, last.totalDistance == card.totalDistance,
@@ -267,25 +316,6 @@ final class HondaNavBridge {
         log?(CWL("已向车机播报导航模块启动"))
     }
 
-    private func showArrivalCard() {
-        guard sessionReady, tbtStarted else { return }
-        announceIfNeeded()
-        let name = destination.isEmpty ? CWL("到达目的地") : destination
-        let card = HondaNavCard(action: arrivedCardShown ? .update : .show,
-                                turnKindCode: HondaTurnKind.destination.rawValue,
-                                roadName: HondaClusterText.fit(name),
-                                totalDistance: 0, remainDistance: 0, etaSeconds: etaSeconds ?? 0)
-        arrivedCardShown = true
-        lastCard = card
-        emit?(HondaNavWire.nextTurnInfoID, HondaNavWire.nextTurnInfo(card))
-        hideToken += 1
-        let token = hideToken
-        queue.asyncAfter(deadline: .now() + Constants.arrivalCardSeconds) { [weak self] in
-            guard let self, token == self.hideToken, self.arrivedCardShown else { return }
-            self.clearRoute(reason: CWL("已到达"))
-        }
-    }
-
     /// 停止/清除：先发 action=3 隐藏卡，再发模块 IDLE（官方约定的顺序）。
     private func sendHideCard(stopModule: Bool) {
         guard sessionReady else { lastCard = nil; return }
@@ -306,7 +336,6 @@ final class HondaNavBridge {
         cancelZeroHold()
         routeActive = false
         rerouting = false
-        arrivedCardShown = false
         currentManeuverIndex = nil
         order = []
         maneuvers.removeAll()
