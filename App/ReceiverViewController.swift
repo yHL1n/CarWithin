@@ -22,6 +22,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let antBMS = ANTBMSController()
     private let bluetooth = BLEBootstrap()
     private let sameDevice = SameDeviceProbe()
+    /// 导航→仪表（本田）：iAP2 Route Guidance → CarLife TBT 桥。
+    private let hondaNav = HondaNavBridge()
     private let transportProbe = DirectAccessoryTransport()
     private let controlBrowser = CarPlayControlBrowser()
     private let receiverBrowser = TDSCarKitReceiverBrowser()
@@ -1184,6 +1186,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard let self, self.running, self.outputMode == .carLife else { return }
             self.updateCarLifeStatus(message)
         }
+        receiver.onCarLifeNavEvent = { [weak self] event in
+            self?.hondaNav.carLife(event: event)
+        }
         receiver.onBrowserDisplay = { [weak self] display, viewerID in self?.browserReportedDisplay(display, viewerID: viewerID) }
         receiver.onStaleBrowserSource = { [weak self] in
             guard let self, self.running, self.outputMode == .browser else { return }
@@ -1277,6 +1282,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.stop()
             self?.statusLabel.text = message
         }
+        sameDevice.onRouteGuidance = { [weak self] messageID, parameters in
+            self?.hondaNav.ingest(messageID: messageID, parameters: parameters)
+        }
+        hondaNav.emit = { [weak self] id, payload in
+            self?.receiver.carLifeNavSend(id: id, payload: payload)
+        }
+        hondaNav.log = { [weak self] in self?.log($0) }
         #if DEBUG
         // Clears screens recorded by automated tests with a simulated browser.
         if ProcessInfo.processInfo.arguments.contains("--reset-car-screens") {
@@ -2222,6 +2234,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 self.log("本机 CarPlay 启动计时：控制监听就绪，累计 \(elapsed) ms")
                 var live = config; live.port = port
                 self.controlBrowser.start()
+                self.sameDevice.routeGuidanceEnabled = HondaNavSettings.enabled
                 self.sameDevice.start(configuration: live, identity: identity)
             }
             prepareExternalOutput(configuration: config)
@@ -4495,12 +4508,23 @@ extension ReceiverViewController {
         ]
     }
 
+    private lazy var hondaNavSwitch = savedSwitch("hondaNavEnabled", defaultValue: true) { [weak self] _ in
+        self?.log(CWL("导航投仪表开关已更新，重新连接车机后生效"))
+    }
+    private lazy var hondaNavAgileSwitch = savedSwitch("hondaNavAgileAnnounce", defaultValue: true) { _ in }
+    private lazy var hondaNavLongNameSwitch = savedSwitch("hondaNavLongRoadName", defaultValue: true) { _ in }
+
     private func carLifeOutputSections() -> [SettingsSection] {
         [
             SettingsSection("CarLife", footer: CWL("车机与 iPhone 连同一个 Wi-Fi，打开车机上的 CarLife 后启动 CarPlay。使用 H.264，最高 1080p、30 FPS。"), [
                 .field(CWL("车机 IP 地址"), carLifeAddressField, placeholder: CWL("留空自动发现"))
             ]),
-            SettingsSection(CWL("连接状态"), footer: CWL("CarLife 传输画面和触控，声音走 iPhone 与车机的蓝牙。"), [.note(carLifeStatus)])
+            SettingsSection(CWL("连接状态"), footer: CWL("CarLife 传输画面和触控，声音走 iPhone 与车机的蓝牙。"), [.note(carLifeStatus)]),
+            SettingsSection(CWL("导航投仪表（本田）"), footer: CWL("把 CarPlay 导航（Apple 地图，或高德 CarPlay 版——需在其 CarPlay 设置里开启仪表引导）的转向指引投射到 Honda 车机仪表卡片，样式与自带导航一致。改动重新连接车机后生效。"), [
+                .control(CWL("导航投仪表"), icon: ("arrow.triangle.turn.up.right.diamond", .systemGreen), hondaNavSwitch),
+                .control(CWL("敏捷播报（1 秒防抖）"), icon: ("bolt.fill", .systemOrange), hondaNavAgileSwitch),
+                .control(CWL("长路名（20 字）"), icon: ("textformat", .systemBlue), hondaNavLongNameSwitch)
+            ])
         ]
     }
 

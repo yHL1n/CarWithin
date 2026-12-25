@@ -43,6 +43,8 @@ final class CarLifeOutput {
     var onKeyframeRequest: ((String) -> Void)?
     /// Head-unit microphone chunks: raw 16 kHz mono S16LE PCM from the VR lane (id 0x58001).
     var onVoice: ((Data) -> Void)?
+    /// 导航→仪表（本田）：会话级导航事件（模块控制、订阅握手），在 CarLifeOutput 队列上回调。
+    var onNavEvent: ((CarLifeNavEvent) -> Void)?
     /// Wired (USB EAP) context; nil while the wireless listeners are used.
     private var wired: WiredContext?
     private var wiredRetries = 0
@@ -195,6 +197,11 @@ final class CarLifeOutput {
         queue.async { [weak self] in self?.session?.setVoiceCapture(true) }
     }
 
+    /// 导航→仪表：把导航桥的 CMD 消息（模块状态/订阅应答/TBT 卡片）交给当前会话发送。
+    func navSend(id: Int, payload: Data) {
+        queue.async { [weak self] in _ = self?.session?.navEmit(id: id, payload: payload) }
+    }
+
     func stopVoiceCapture() {
         queue.async { [weak self] in self?.session?.setVoiceCapture(false) }
     }
@@ -257,6 +264,7 @@ final class CarLifeOutput {
         session.onTouches = { [weak self] in self?.onTouches?($0) }
         session.onControl = { [weak self] in self?.onControl?($0) }
         session.onKeyframeRequest = { [weak self] in self?.onKeyframeRequest?("CarLife：\($0)") }
+        session.onNavEvent = { [weak self] in self?.onNavEvent?($0) }
         return session
     }
 
@@ -763,6 +771,8 @@ private final class Session {
     var onTouches: (([TouchPoint]) -> Void)?
     var onControl: ((CarPlayControl) -> Void)?
     var onKeyframeRequest: ((String) -> Void)?
+    /// 导航→仪表（本田）：会话把车机侧导航控制面事件抛给桥（同队列回调）。
+    var onNavEvent: ((CarLifeNavEvent) -> Void)?
 
     init(peer: String, width: Int, height: Int, maxFPS: Int) {
         self.peer = peer; self.width = width; self.height = height; self.maxFPS = maxFPS; fps = maxFPS
@@ -863,6 +873,16 @@ private final class Session {
         case 425992:
             guard authenticated, let code = try? proto().number(1), let control = Self.control(forKey: code) else { break }
             onControl?(control)
+        case 98344:
+            // MSG_CMD_MODULE_CONTROL:车机启停我们的模块（导航=2），需按 10.4-4 回报状态。
+            let payload = try proto()
+            onNavEvent?(.moduleControl(moduleID: payload.number(1) ?? -1, status: payload.number(2) ?? -1))
+        case 98371, 98373, 98374:
+            // MSG_CMD_CARLIFE_DATA_SUBSCRIBE / START / STOP：车机侧导航数据订阅握手。
+            let entries = Self.subscribeEntries(try proto())
+            if message.id == 98371 { onNavEvent?(.dataSubscribe(entries)) }
+            else if message.id == 98373 { onNavEvent?(.subscribeStart(entries)) }
+            else { onNavEvent?(.subscribeStop(entries)) }
         default:
             // Empty keepalives and unknown extension messages need no reply.
             break
@@ -871,6 +891,7 @@ private final class Session {
 
     private func established(reason: String) {
         authenticated = true
+        onNavEvent?(.sessionReady)
         onState?(CWL("CarLife：已与车机 {1} 建立会话（{2}）", [String(describing: peer), String(describing: reason)]))
     }
 
@@ -1082,9 +1103,18 @@ private final class Session {
         if send(1, on ? 0x10024 : 0x10023) { voiceCaptureOn = on }
     }
 
+    /// 导航→仪表（本田）：导航桥经此在 CMD 通道发模块状态/订阅应答/TBT 卡片。
+    func navEmit(id: Int, payload: Data) -> Bool { send(1, id, payload) }
+
+    /// CarlifeSubscribeMobileCarLifeInfoList：cnt 字段仅作参考，逐个收集 repeated 字段 2。
+    private static func subscribeEntries(_ payload: CarLifeProto) -> [HondaNavSubscribeEntry] {
+        payload.messages(2).map { HondaNavSubscribeEntry(moduleID: $0.number(1) ?? -1, support: ($0.number(2) ?? 0) != 0) }
+    }
+
     func close(reason: String) {
         guard active else { return }
         active = false
+        onNavEvent?(.sessionEnded)
         log?(CWL("会话结束：{1}（已发送 {2} 帧）", [String(describing: reason), String(describing: framesSent)]))
         if authenticated {
             for (lane, state) in lanes where state.rate != 0 { _ = send(lane.channel, lane.ids.end) }

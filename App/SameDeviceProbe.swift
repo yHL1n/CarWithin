@@ -22,6 +22,12 @@ final class SameDeviceProbe {
     var onLog: ((String) -> Void)?
     var onFinished: ((String) -> Void)?
     var onStage: ((String) -> Void)?
+    /// 导航→仪表（本田）：收到 0x5201/0x5202/0x5204 路线引导消息时回调（主队列）。
+    var onRouteGuidance: ((UInt16, [IAP2Parameter]) -> Void)?
+    /// 开启时在 Identify 里声明 RouteGuidanceDisplayComponent 并订阅 0x5200。
+    var routeGuidanceEnabled = false
+    private var rgiAttempts = 0
+    private var rgiAlive = false
 
     func start(configuration: ReceiverConfiguration, identity: AccessoryIdentity, expectsLocalControl: Bool = true) {
         stop(); active = true; self.identity = identity; self.configuration = configuration
@@ -62,11 +68,32 @@ final class SameDeviceProbe {
         active = false; generation = UUID(); transport.stop(); transport.onData = nil; parser = IAP2Parser()
         identity = nil; configuration = nil; messageBytes = Data(); sequence = 0x10; acknowledgement = 0
         session = 1; lastPayloadSequence = nil; linked = false; authenticated = false; identified = false; requested = false; controlConnected = false
+        rgiAttempts = 0; rgiAlive = false
     }
     func didConnectControl() {
         guard active else { return }
         controlConnected = true
         stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
+        // CarPlay 控制通道就绪后订阅路线引导（对齐真实车机：链路可用即可订阅）。
+        if routeGuidanceEnabled { attemptRouteGuidanceSubscribe() }
+    }
+
+    // MARK: 导航→仪表订阅
+
+    /// 0x5200 订阅节奏（型格/公开实车项目同款）：2 秒 × 5 次，之后每 30 秒，直到第一条 0x52xx。
+    private func attemptRouteGuidanceSubscribe() {
+        guard active, routeGuidanceEnabled, !rgiAlive else { return }
+        rgiAttempts += 1
+        do { try send(HondaRGI.startUpdates()) }
+        catch {
+            finish(CWL("导航订阅发送失败：{1}", [String(describing: error.localizedDescription)]))
+            return
+        }
+        let run = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + (rgiAttempts < 5 ? 2 : 30)) { [weak self] in
+            guard let self, self.active, self.generation == run else { return }
+            self.attemptRouteGuidanceSubscribe()
+        }
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
         let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
@@ -129,7 +156,8 @@ final class SameDeviceProbe {
             try send(IAP2Message(id: 0xaa03, parameters: [IAP2Parameter(id: 0, value: identity.sign(challenge: challenge))]))
         case 0xaa04: finish(CWL("iOS 拒绝了配件认证（0xAA04）"))
         case 0xaa05: authenticated = true; stage(CWL("iOS 已接受配件认证"))
-        case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID))
+        case 0x1d00: try send(AccessoryMessages.identification(name: configuration.name, deviceID: configuration.deviceID,
+            routeGuidanceComponent: routeGuidanceEnabled ? HondaRGI.componentID : nil))
         case 0x1d02: identified = true; stage(CWL("iOS 已接受配件识别，正在等待 CarPlay 可用通知"))
         case 0x1d03:
             let rejected = message.parameters.map { String(format: "%04X:%@", $0.id, $0.value.prefix(32).map { String(format: "%02X", $0) }.joined()) }.joined(separator: ",")
@@ -158,6 +186,10 @@ final class SameDeviceProbe {
             stage(expectsLocalControl
                 ? CWL("已请求在 {1}:{2} 启动 CarPlay，会话正在等待 TCP 连接", [String(describing: configuration.address), String(describing: configuration.port)])
                 : CWL("已向 {1}（{2}:{3}）请求 CarPlay。请保持此 App 运行并查看 iPad 画面。", [String(describing: configuration.name), String(describing: configuration.address), String(describing: configuration.port)]))
+        case HondaRGI.updateID, HondaRGI.maneuverID, HondaRGI.laneID:
+            // 导航→仪表：路线引导数据到达，交给桥整流。
+            rgiAlive = true
+            onRouteGuidance?(message.id, message.parameters)
         default: onLog?(String(format: CWL("未处理的配件消息 0x%04X"), message.id))
         }
     }

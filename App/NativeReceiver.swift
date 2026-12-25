@@ -57,6 +57,9 @@ final class NativeReceiver {
     private var airPlayIdentity: AirPlayCredentials?
     private let videoOutput = VideoOutputServer()
     private let carLife = CarLifeOutput()
+
+    /// 导航→仪表（本田）：由 ReceiverViewController 的导航桥调用，转发到 CarLife 会话。
+    func carLifeNavSend(id: Int, payload: Data) { carLife.navSend(id: id, payload: payload) }
     private let zeeho = ZeehoOutput()
     private lazy var zeeho62 = Zeeho62Legacy.ReconnectingOutput(queue: queue)
     var onZeehoState: ((String) -> Void)?
@@ -96,6 +99,8 @@ final class NativeReceiver {
     var onZxMotoState: ((String) -> Void)?
     private lazy var carLink = CarLinkRelay(queue: queue)
     var onCarLifeState: ((String) -> Void)?
+    /// 导航→仪表（本田）：CarLife 会话的导航控制面事件（模块控制、订阅握手）。
+    var onCarLifeNavEvent: ((CarLifeNavEvent) -> Void)?
     var onCarLinkState: ((String) -> Void)?
     /// Main thread: the primary browser's screen changed.
     var onBrowserDisplay: ((BrowserDisplay?, UUID?) -> Void)?
@@ -335,6 +340,8 @@ final class NativeReceiver {
                 self.carLife.onTouches = { [weak self] in self?.touches(source: "carlife", $0) }
                 self.carLife.onControl = { [weak self] in self?.press($0) }
                 self.carLife.onKeyframeRequest = { [weak self] in self?.requestKeyFrame(reason: $0) }
+                // 导航→仪表（本田）：订阅握手与模块控制事件交给导航桥。
+                self.carLife.onNavEvent = { [weak self] in self?.onCarLifeNavEvent?($0) }
                 // Head-unit microphone uplink feeds the negotiated CarPlay voice stream.
                 self.carLife.onVoice = { [weak self] pcm in self?.ingestReceiverMic(pcm) }
                 if CarLifeWiredTransport.matchingAccessory() != nil {

@@ -21,7 +21,28 @@ public enum AccessoryMessages {
     private static func group(_ id: UInt16, _ values: [IAP2Parameter]) throws -> IAP2Parameter {
         IAP2Parameter(id: id, value: try values.reduce(into: Data()) { $0.append(try $1.encoded()) })
     }
-    public static func identification(name: String, deviceID: String) throws -> IAP2Message {
+    private static func u16be(_ value: UInt16) -> Data {
+        Data([UInt8(value >> 8), UInt8(value & 0xff)])
+    }
+    /// RouteGuidanceDisplayComponent（0x001E）：9 个内层 TLV，形状与原生 libesoiap2 一致
+    /// （组件 ID、名称、路名/描述长度上限 ×4、引导点与车道容量 ×2）。iOS 只认这个组件声明，
+    /// 不声明就不发 0x5201/0x5202 路线引导。容量取公开实车项目验证过的值（0x0100 / 6）。
+    public static func routeGuidanceDisplayComponent(componentID: UInt16) throws -> IAP2Parameter {
+        let name = Data("RouteGuidanceDisplayComponent".utf8) + Data([0])
+        return try group(0x001e, [
+            IAP2Parameter(id: 0, value: u16be(componentID)),
+            IAP2Parameter(id: 1, value: name),
+            IAP2Parameter(id: 2, value: u16be(0x0100)),
+            IAP2Parameter(id: 3, value: u16be(0x0100)),
+            IAP2Parameter(id: 4, value: u16be(0x0100)),
+            IAP2Parameter(id: 5, value: u16be(0x0100)),
+            IAP2Parameter(id: 6, value: u16be(6)),
+            IAP2Parameter(id: 7, value: u16be(0x0100)),
+            IAP2Parameter(id: 8, value: u16be(6)),
+        ])
+    }
+    public static func identification(name: String, deviceID: String,
+                                      routeGuidanceComponent: UInt16? = nil) throws -> IAP2Message {
         let mac = deviceID.split(separator: ":").compactMap { UInt8($0, radix: 16) }
         guard mac.count == 6 else { throw ProtocolError.malformed("accessory device ID") }
         var fields = [string(0, name), string(1, "CP-Receiver-1"), string(2, "OEM"), string(3, "SN000001"),
@@ -35,6 +56,9 @@ public enum AccessoryMessages {
             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 3, value: Data(mac))]))
         fields.append(try group(24, [IAP2Parameter(id: 0, value: Data([0, 3])), string(1, "WiFiCarPlay"),
             IAP2Parameter(id: 2, value: Data()), IAP2Parameter(id: 4, value: Data())]))
+        if let componentID = routeGuidanceComponent {
+            fields.append(try routeGuidanceDisplayComponent(componentID: componentID))
+        }
         return IAP2Message(id: 0x1d01, parameters: fields)
     }
     public static func startSession(address: String, port: UInt16, deviceID: String, wifi: WiFi? = nil) throws -> IAP2Message {
