@@ -11,7 +11,11 @@ permissions:
 jobs:
   build:
     name: Build unsigned IPA
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest, macos-26]
     timeout-minutes: 45
     steps:
       - name: Checkout
