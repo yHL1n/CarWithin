@@ -183,7 +183,7 @@ enum HondaNavWire {
     }
 
     /// CarlifeSubscribeMobileCarLifeInfoList：0x18043 探测的逐项应答（supportFlag 为 proto bool）。
-    static func subscribeDone(_ entries: [(moduleID: Int64, support: Bool)]) -> Data {
+    static func subscribeDone(_ entries: [HondaNavSubscribeEntry]) -> Data {
         var writer = CarLifeProtoWriter().number(1, Int64(entries.count))
         for entry in entries {
             writer = writer.bytes(2, CarLifeProtoWriter()

@@ -16,13 +16,13 @@ enum HondaRGI {
 
     /// RouteGuidanceState（mediabase CDIONavigationMetadataTypeInfo 枚举，实机验证值）。
     enum RouteState {
-        static let noRoute = 0       // NO_ROUTE_SET：路线结束，或重算中的瞬态重置帧
-        static let routeSet = 1      // ROUTE_SET：引导中
-        static let arrived = 2       // ARRIVED：已到达
-        static let loading = 3       // LOADING
-        static let locating = 4      // LOCATING
-        static let rerouting = 5     // REROUTING：重算路线（之后常见 0 → 新路线数据）
-        static let proceed = 6       // PROCEED_TO_ROUTE
+        static let noRoute: Int64 = 0       // NO_ROUTE_SET：路线结束，或重算中的瞬态重置帧
+        static let routeSet: Int64 = 1      // ROUTE_SET：引导中
+        static let arrived: Int64 = 2       // ARRIVED：已到达
+        static let loading: Int64 = 3       // LOADING
+        static let locating: Int64 = 4      // LOCATING
+        static let rerouting: Int64 = 5     // REROUTING：重算路线（之后常见 0 → 新路线数据）
+        static let proceed: Int64 = 6       // PROCEED_TO_ROUTE
     }
 
     /// StartRouteGuidanceUpdates（0x5200）：组件 ID + 三个空载荷 presence TLV

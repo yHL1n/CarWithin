@@ -281,7 +281,7 @@ final class HondaNavBridge {
             return
         }
         let roadCandidates = [slot.maneuver.afterRoadName, slot.maneuver.maneuverDescription, currentRoad]
-        let roadName = HondaClusterText.fit(roadCandidates.first(where: { !($0 ?? "").isEmpty }) ?? "")
+        let roadName = HondaClusterText.fit(roadCandidates.compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "")
         let card = HondaNavCard(
             action: (isNewManeuver || lastCard == nil) ? .show : .update,
             turnKindCode: kindCode,
