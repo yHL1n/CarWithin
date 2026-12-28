@@ -24,6 +24,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let sameDevice = SameDeviceProbe()
     /// 导航→仪表（本田）：iAP2 Route Guidance → CarLife TBT 桥。
     private let hondaNav = HondaNavBridge()
+    // 导航投仪表设置开关（存储属性必须放主类体，不能进 extension）。
+    private lazy var hondaNavSwitch = savedSwitch("hondaNavEnabled", defaultValue: true) { [weak self] _ in
+        self?.log(CWL("导航投仪表开关已更新，重新连接车机后生效"))
+    }
+    private lazy var hondaNavAgileSwitch = savedSwitch("hondaNavAgileAnnounce", defaultValue: true) { _ in }
+    private lazy var hondaNavLongNameSwitch = savedSwitch("hondaNavLongRoadName", defaultValue: true) { _ in }
     private let transportProbe = DirectAccessoryTransport()
     private let controlBrowser = CarPlayControlBrowser()
     private let receiverBrowser = TDSCarKitReceiverBrowser()
@@ -4507,12 +4513,6 @@ extension ReceiverViewController {
             SettingsSection(footer: CWL("仪表输出固定为 480×272、JPEG，最高 20 FPS。本机 CarPlay 使用 H.264、960×544、30 FPS。声音由 iPhone／蓝牙输出；仪表不回传触控。"), [.note(tailingStatus)])
         ]
     }
-
-    private lazy var hondaNavSwitch = savedSwitch("hondaNavEnabled", defaultValue: true) { [weak self] _ in
-        self?.log(CWL("导航投仪表开关已更新，重新连接车机后生效"))
-    }
-    private lazy var hondaNavAgileSwitch = savedSwitch("hondaNavAgileAnnounce", defaultValue: true) { _ in }
-    private lazy var hondaNavLongNameSwitch = savedSwitch("hondaNavLongRoadName", defaultValue: true) { _ in }
 
     private func carLifeOutputSections() -> [SettingsSection] {
         [
