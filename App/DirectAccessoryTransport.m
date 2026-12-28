@@ -7,6 +7,8 @@
 @property(nonatomic, copy) NSString *connection;
 @property(nonatomic, copy) NSString *endpoint;
 @property(nonatomic, strong) NSUUID *generation;
+@property(nonatomic, copy, readwrite) NSString *usedIdentifier;
+@property(nonatomic, assign, readwrite) NSUInteger usedTransportType;
 @end
 
 @implementation DirectAccessoryTransport
