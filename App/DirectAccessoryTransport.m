@@ -44,14 +44,47 @@ static BOOL HasMethod(id object, NSString *name, NSUInteger arguments) {
             [self stop];
             return Failed(error, @"CoreAccessories transport methods are unavailable or have changed.");
         }
-        // Try connection type 2, then 1; the Wi-Fi endpoint uses transport type 2.
-        id connection = ((id (*)(id, SEL, NSUInteger, id))objc_msgSend)(self.client, NSSelectorFromString(create), 2, identifier);
-        if (!connection) connection = ((id (*)(id, SEL, NSUInteger, id))objc_msgSend)(self.client, NSSelectorFromString(create), 1, identifier);
-        if (![connection isKindOfClass:NSString.class]) {
+        // iOS 27.4 tightened transport admission on some builds: try every candidate
+        // identifier/type combination and keep whichever one CoreAccessories accepts.
+        // The full trial matrix is reported in the error text for on-car diagnosis.
+        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: @"CarWithin";
+        NSArray<NSString *> *candidates = @[
+            identifier,
+            [NSString stringWithFormat:@"%@.accessory", bundleID],
+            bundleID,
+            @"com.xingge.carlife.accessory",
+        ];
+        NSArray<NSNumber *> *types = @[@2, @1];
+        NSMutableArray<NSString *> *tried = [NSMutableArray array];
+        id connection = nil;
+        NSString *usedID = nil;
+        NSUInteger usedType = transportType;
+        for (NSNumber *type in types) {
+            if (connection) break;
+            for (NSString *candidate in candidates) {
+                if (candidate.length == 0) continue;
+                id result = ((id (*)(id, SEL, NSUInteger, id))objc_msgSend)(self.client,
+                    NSSelectorFromString(create), type.unsignedIntegerValue, candidate);
+                [tried addObject:[NSString stringWithFormat:@"type=%@ id=%@→%@",
+                                  type, candidate,
+                                  ([result isKindOfClass:NSString.class] ? @"OK" : @"refused")]];
+                if ([result isKindOfClass:NSString.class]) {
+                    connection = result;
+                    usedID = candidate;
+                    usedType = type.unsignedIntegerValue;
+                    break;
+                }
+            }
+        }
+        if (!connection) {
             [self stop];
-            return Failed(error, @"CoreAccessories refused the connection. This signed app may lack access to the private transport.");
+            return Failed(error, [NSString stringWithFormat:
+                @"CoreAccessories refused the connection ( %@ ). This signed app may lack access to the private transport.",
+                [tried componentsJoinedByString:@"; "]]);
         }
         self.connection = connection;
+        self.usedIdentifier = usedID;
+        self.usedTransportType = usedType;
         self.generation = NSUUID.UUID;
         NSUUID *generation = self.generation;
         __weak DirectAccessoryTransport *weakSelf = self;
@@ -65,7 +98,7 @@ static BOOL HasMethod(id object, NSString *name, NSUInteger arguments) {
             });
         };
         id result = ((id (*)(id, SEL, NSUInteger, NSUInteger, id, id, id, BOOL))objc_msgSend)(
-            self.client, NSSelectorFromString(endpoint), transportType, 4, nil, handler, self.connection, YES);
+            self.client, NSSelectorFromString(endpoint), usedType, 4, nil, handler, self.connection, YES);
         if (![result isKindOfClass:NSString.class]) {
             [self stop];
             return Failed(error, @"CoreAccessories refused to publish an iAP2 endpoint.");
